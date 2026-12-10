@@ -22,6 +22,7 @@ swiftc -parse-as-library -I "$BIN_DIR/Modules" \
     Sources/IsLandToken/CodexBarPopup/MenuCardMetricModel.swift \
     Sources/IsLandToken/App/UserFacingText.swift \
     Sources/IsLandToken/Stores/AppStore.swift \
+    Sources/IsLandToken/Services/ProviderConnection.swift \
     Sources/IsLandToken/Services/UsageService.swift \
     Sources/IsLandToken/Services/AgentActivityMonitor.swift \
     Sources/IsLandToken/Services/ProcessRunner.swift \

@@ -63,7 +63,7 @@ final class IslandState: ObservableObject {
   /// cards during an open/close animation.
   func expandedIslandWidth(_ settings: Preferences) -> CGFloat {
     UsageMenuCardLayout.expandedPopupWidth(
-      providerCount: settings.visibleIslandSides.count,
+      providerCount: settings.popupProviders.count,
       compactWidth: compactWidth(settings),
       screenWidth: screenWidth, baseline: popupWidth)
   }
@@ -886,6 +886,7 @@ final class IslandController {
       state.popupInputCaptured = false
       state.shellExpanded = true
       state.expanded = true
+      store.menuOpened()
       beginPopupRevealAfterShellExpansion()
     } else {
       let hadVisiblePopup = state.popupRevealed

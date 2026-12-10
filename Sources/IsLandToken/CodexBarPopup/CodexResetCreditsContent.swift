@@ -48,17 +48,19 @@ struct CodexResetCreditsContent: View {
           .lineLimit(1)
           .layoutPriority(1)
         Spacer(minLength: 8)
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-          Image(systemName: "clock")
-            .font(.caption2)
-          Text(self.presentation.expirySummaryText)
-            .font(.caption)
-            .foregroundStyle(MenuHighlightStyle.secondary(self.isHighlighted))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+        if !presentation.items.isEmpty {
+          HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "clock")
+              .font(.caption2)
+            Text(self.presentation.expirySummaryText)
+              .font(.caption)
+              .foregroundStyle(MenuHighlightStyle.secondary(self.isHighlighted))
+              .lineLimit(1)
+              .minimumScaleFactor(0.8)
+          }
+          .foregroundStyle(MenuHighlightStyle.secondary(self.isHighlighted))
+          .accessibilityHidden(true)
         }
-        .foregroundStyle(MenuHighlightStyle.secondary(self.isHighlighted))
-        .accessibilityHidden(true)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

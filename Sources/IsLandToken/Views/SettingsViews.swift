@@ -335,21 +335,19 @@ struct IslandProviderChip: View {
   }
 }
 
+private let providerOptionColumns = [GridItem(.adaptive(minimum: 105), spacing: 6)]
+
 private struct ProviderIslandDisplaySettings: View {
   @ObservedObject var store: AppStore
   let provider: Provider
 
-  private var side: Binding<SideConfiguration> {
-    Binding(
-      get: { store.preferences.islandConfiguration(for: provider) },
-      set: { store.preferences.setIslandConfiguration($0) })
-  }
+  let side: Binding<SideConfiguration>
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 8) {
         Text(T("额度 / 模型")).font(.caption).foregroundStyle(.secondary)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
+        LazyVGrid(columns: providerOptionColumns, spacing: 6) {
           ForEach(quotaOptions) { option in
             MultiTileChoice(
               selected: side.wrappedValue.windowIDs.contains(option.id),
@@ -368,7 +366,7 @@ private struct ProviderIslandDisplaySettings: View {
         }
       }
       Text(T("显示样式")).font(.caption).foregroundStyle(.secondary)
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
+      LazyVGrid(columns: providerOptionColumns, spacing: 6) {
         ForEach(ChartStyle.allCases) { style in
           MultiTileChoice(
             selected: side.wrappedValue.styles.contains(style),
@@ -383,8 +381,6 @@ private struct ProviderIslandDisplaySettings: View {
           }
         }
       }
-      Toggle(T("显示平台图标"), isOn: side.showIcon)
-      Toggle(T("显示平台名称"), isOn: side.showName)
       Text(T("额度和样式均可多选，各至少保留一项。每项额度按勾选顺序显示所选样式。"))
         .font(.system(size: 9)).foregroundStyle(.secondary)
     }.font(.system(size: 11))
@@ -402,74 +398,138 @@ private struct ProviderIslandDisplaySettings: View {
   }
 }
 
+// Grouped provider detail layout adapted from CodexBar's PreferencesProviderDetailView (MIT).
 struct ProviderDetailView: View {
   @ObservedObject var store: AppStore
   let provider: Provider
 
   var body: some View {
-    VStack(spacing: 20) {
+    let reading = store.readings[provider]
+    VStack(alignment: .leading, spacing: 24) {
+      SettingsStatusContent(store: store)
       Surface {
-        HStack(alignment: .top, spacing: 16) {
-          ProviderIcon(provider: provider, size: 34, color: store.preferences.providerColor(provider))
-          VStack(alignment: .leading, spacing: 7) {
-            Text(provider.name).font(.title3.weight(.semibold))
-            Text(T(provider.hint)).font(.callout).foregroundStyle(.secondary)
-            Text(T("直接读取此提供商已登录的本机额度数据。"))
-              .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+          providerHeader
+          if let reading {
+            Divider()
+            LabeledContent(T("最近更新"), value: UserFacingText.dateTime(reading.updatedAt))
+            LabeledContent(T("采集来源"), value: UserFacingText.source(reading.source))
+            if let plan = reading.plan { LabeledContent(T("套餐"), value: plan) }
+            if let account = reading.accountEmail { LabeledContent(T("账户"), value: account) }
           }
-          Spacer()
-          Toggle(T("启用"), isOn: enabled).toggleStyle(.switch)
         }
       }
-      SettingsSection(title: T("外观")) {
-        HStack {
-          Text(T("强调色"))
-          Spacer()
-          ProviderColorControl(store: store, provider: provider)
-        }
-      }
-      if store.preferences.enabled.contains(provider) {
-        SettingsSection(title: T("显示样式")) {
-          ProviderIslandDisplaySettings(store: store, provider: provider)
-        }
-      }
-      SettingsSection(title: T("连接状态")) {
-        if let reading = store.readings[provider] {
-          LabeledContent(T("最近更新"), value: UserFacingText.dateTime(reading.updatedAt))
-          LabeledContent(T("采集来源"), value: UserFacingText.source(reading.source))
-          if let plan = reading.plan { LabeledContent(T("套餐"), value: plan) }
-          if let account = reading.accountEmail { LabeledContent(T("账户"), value: account) }
-          if let error = reading.error {
-            if provider == .qoder, error == UsageParser.browserCookieKeychainError {
-              Text(T("需要授权才能使用浏览器登录状态采集 Qoder 额度。点击下方按钮后，请在 macOS 提示中授权。"))
-                .font(.caption).foregroundStyle(.orange)
-              Button(T("授权并刷新 Qoder")) {
-                Task { await store.refreshProvider(provider, authorizeBrowserCookies: true) }
-              }
-              .disabled(store.refreshing || store.demoMode)
-            } else {
-              Text(UserFacingText.value(error)).font(.caption).foregroundStyle(.orange)
-            }
+
+      SettingsSection(title: T("用量")) {
+        if let reading, !reading.windows.isEmpty {
+          ForEach(reading.windows) { window in
+            usageRow(window)
           }
-          if reading.windows.isEmpty && reading.error == nil {
-            Text(T("暂无额度数据。请确认已在本机完成平台登录后刷新。"))
-              .font(.caption).foregroundStyle(.secondary)
+          if let credits = reading.credits {
+            Text(T("可用积分 %@", credits.formatted()))
           }
         } else {
-          Text(T("尚未采集。启用后点击工具栏的刷新按钮开始同步。"))
-            .font(.caption).foregroundStyle(.secondary)
+          Text(T(store.refreshing ? "正在读取平台额度…" : "暂无额度数据"))
+            .foregroundStyle(.secondary)
         }
       }
-      HStack {
-        Spacer()
-        Button(T("立即刷新")) {
-          Task { await store.refreshProvider(provider) }
+
+      SettingsSection(title: T("连接")) {
+        if let error = reading?.error {
+          connectionError(error)
         }
-        .disabled(store.refreshing || store.demoMode)
+        ProviderConnectionControls(store: store, provider: provider)
       }
-      .font(.system(size: 12))
+
+      SettingsSection(title: T("灵动岛")) {
+        LazyVGrid(columns: providerOptionColumns, spacing: 6) {
+          MultiTileChoice(selected: side.wrappedValue.showIcon) {
+            side.wrappedValue.showIcon.toggle()
+          } content: {
+            Text(T("显示平台图标"))
+          }
+          MultiTileChoice(selected: side.wrappedValue.showName) {
+            side.wrappedValue.showName.toggle()
+          } content: {
+            Text(T("显示平台名称"))
+          }
+          let popupVisible = store.preferences.showsPopupCard(for: provider)
+          MultiTileChoice(selected: popupVisible) {
+            store.preferences.setShowsPopupCard(!popupVisible, for: provider)
+          } content: {
+            Text(T("弹窗中显示卡片"))
+          }
+        }
+        LabeledContent(T("强调色")) {
+          ProviderColorControl(store: store, provider: provider)
+        }
+        if enabled.wrappedValue {
+          ProviderIslandDisplaySettings(store: store, provider: provider, side: side)
+        }
+      }
+
       HistoryView(store: store, provider: provider)
     }
+  }
+
+  private var providerHeader: some View {
+    HStack(spacing: 14) {
+      ProviderIcon(provider: provider, size: 34, color: store.preferences.providerColor(provider))
+      VStack(alignment: .leading, spacing: 4) {
+        Text(provider.name).font(.headline)
+        Text(T(provider.hint)).font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button(T("立即刷新")) {
+        Task { await store.refreshProvider(provider) }
+      }
+      .disabled(store.refreshing || store.demoMode)
+      Toggle(T("启用"), isOn: enabled)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+    }
+  }
+
+  private func usageRow(_ window: QuotaWindow) -> some View {
+    let remaining = store.preferences.remaining
+    let percent = window.percent(remaining: remaining)
+    return VStack(alignment: .leading, spacing: 6) {
+      LabeledContent(UserFacingText.quotaTitle(window.title)) {
+        if let percent {
+          Text(T("%.0f%% %@", percent, T(remaining ? "剩余" : "已用")))
+            .monospacedDigit()
+        } else {
+          Text("—").foregroundStyle(.secondary)
+        }
+      }
+      if let percent {
+        ProgressView(value: percent, total: 100)
+          .tint(store.preferences.providerColor(provider))
+          .accessibilityLabel(UserFacingText.quotaTitle(window.title))
+      }
+      ResetLabel(window: window, absolute: store.preferences.absoluteResetTime)
+    }
+    .padding(.vertical, 3)
+  }
+
+  @ViewBuilder
+  private func connectionError(_ error: String) -> some View {
+    if provider == .qoder, error == UsageParser.browserCookieKeychainError {
+      Text(T("需要授权才能使用浏览器登录状态采集 Qoder 额度。点击下方按钮后，请在 macOS 提示中授权。"))
+        .font(.caption).foregroundStyle(.orange)
+      Button(T("授权并刷新 Qoder")) {
+        Task { await store.refreshProvider(provider, authorizeBrowserCookies: true) }
+      }
+      .disabled(store.refreshing || store.demoMode)
+    } else {
+      Text(UserFacingText.value(error)).font(.caption).foregroundStyle(.orange)
+    }
+  }
+
+  private var side: Binding<SideConfiguration> {
+    Binding(
+      get: { store.preferences.islandConfiguration(for: provider) },
+      set: { store.preferences.setIslandConfiguration($0) })
   }
 
   private var enabled: Binding<Bool> {
@@ -559,13 +619,17 @@ struct GeneralSettingsView: View {
       Surface {
         VStack(alignment: .leading, spacing: 18) {
           Text(T("界面语言")).font(.headline)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
+          LazyVGrid(columns: generalOptionColumns, spacing: 6) {
             ForEach(InterfaceLanguage.allCases) { language in
               TileChoice(selection: $interfaceLanguage, value: language.rawValue) {
                 Text(language.title)
               }
             }
           }
+        }
+      }
+      Surface {
+        VStack(alignment: .leading, spacing: 18) {
           Text(T("启动与入口")).font(.headline)
           Toggle(T("登录时启动"), isOn: Binding(get: { loginEnabled }, set: setLogin)).disabled(
             !loginStatusLoaded)
@@ -578,10 +642,11 @@ struct GeneralSettingsView: View {
 
         }
       }
+      RefreshSettingsView(store: store)
       Surface {
         VStack(alignment: .leading, spacing: 18) {
           Text(T("额度提醒与通知")).font(.headline)
-          Toggle(T("低额度时改变灵动岛颜色"), isOn: $store.preferences.alerts)
+          Toggle(T("低额度时改变显示样式的颜色"), isOn: $store.preferences.alerts)
           SettingsRulerControl(
             title: "橙色提醒", value: $store.preferences.warningPercent, range: 5...50,
             resetValue: 20, percentage: true)
@@ -636,40 +701,112 @@ struct GeneralSettingsView: View {
   }
 }
 
+private let generalOptionColumns = [GridItem(.adaptive(minimum: 105), spacing: 6)]
+
+private struct RefreshSettingsView: View {
+  @ObservedObject var store: AppStore
+
+  var body: some View {
+    SettingsSection(title: T("刷新间隔")) {
+      VStack(alignment: .leading, spacing: 10) {
+        LazyVGrid(
+          columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: RefreshCadence.allCases.count),
+          spacing: 6
+        ) {
+          ForEach(RefreshCadence.allCases, id: \.rawValue) { cadence in
+            TileChoice(selection: $store.preferences.refreshMinutes, value: cadence.rawValue) {
+              Text(cadenceTitle(cadence))
+            }
+          }
+        }
+        Divider()
+        Toggle(T("打开菜单或灵动岛详情时刷新"), isOn: $store.preferences.refreshOnOpen)
+          .toggleStyle(.switch)
+          .disabled(store.preferences.refreshMinutes == RefreshCadence.manual.rawValue)
+        Divider()
+        VStack(alignment: .leading, spacing: 8) {
+          Text(T("低功耗模式")).font(.caption).foregroundStyle(.secondary)
+          LazyVGrid(columns: generalOptionColumns, spacing: 6) {
+            TileChoice(selection: $store.preferences.lowPowerMode, value: .off) { Text(T("关闭")) }
+            TileChoice(selection: $store.preferences.lowPowerMode, value: .on) { Text(T("开启")) }
+            TileChoice(selection: $store.preferences.lowPowerMode, value: .automatic) { Text(T("跟随系统")) }
+          }
+          Text(T("低功耗模式下每 30 分钟自动刷新一次，暂停打开时刷新和活动检测，仍可随时手动刷新。"))
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func cadenceTitle(_ cadence: RefreshCadence) -> String {
+    switch cadence {
+    case .manual: T("仅手动")
+    case .adaptive: T("自适应")
+    case .agentAware: T("感知活动")
+    default: T("%@ 分钟", String(cadence.rawValue))
+    }
+  }
+}
+
 struct AboutSettingsView: View {
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
 
   var body: some View {
     VStack(spacing: 20) {
       Surface {
-        VStack(alignment: .leading, spacing: 12) {
-          Text("IsLandToken").font(.headline)
-          Text(T("版本 %@ · macOS 14+", AppUpdater.displayVersion))
-            .foregroundStyle(.secondary)
-          HStack(spacing: 16) {
-            Link(
-              T("GitHub 项目 ↗"),
-              destination: URL(string: "https://github.com/wangxinle-martin/Islandtoken")!)
+        VStack(spacing: 7) {
+          Image(nsImage: NSApp.applicationIconImage)
+            .resizable().scaledToFit().frame(width: 72, height: 72)
+            .accessibilityHidden(true)
+          Text("IsLandToken").font(.title2.weight(.semibold))
+          Text(T("版本 %@", AppUpdater.displayVersion))
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+          Text("macOS 14+").font(.caption).foregroundStyle(.secondary)
+          if let versionURL = Bundle.main.url(forResource: "CodexBar-version", withExtension: "txt"),
+            let version = try? String(contentsOf: versionURL, encoding: .utf8)
+          {
+            Text("CodexBar CLI " + version.trimmingCharacters(in: .whitespacesAndNewlines))
+              .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           }
-          .font(.system(size: 12))
-          Text(T("额度优先从本机已有登录凭据读取；其他平台可通过 CodexBar 本地采集。"))
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
       }
       UpdateSettingsView()
-      Surface {
-        VStack(alignment: .leading, spacing: 10) {
-          Text(T("当前版本更新内容")).font(.headline)
-          Text(T("版本 %@", AppUpdater.displayVersion)).foregroundStyle(.secondary)
-          Text(CurrentReleaseNotes.text(for: interfaceLanguage))
-            .font(.callout)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+      SettingsSection(title: T("链接")) {
+        VStack(spacing: 10) {
+          projectLink("GitHub", icon: "chevron.left.forwardslash.chevron.right", url: projectURL)
+          Divider()
+          projectLink(T("问题反馈"), icon: "bubble.left", url: projectURL.appendingPathComponent("issues"))
+          Divider()
+          projectLink(T("致谢与许可证"), icon: "heart",
+            url: URL(string: "https://github.com/steipete/CodexBar/blob/v0.86.0/LICENSE")!)
         }
+      }
+      SettingsSection(title: T("当前版本更新内容")) {
+        Text(CurrentReleaseNotes.text(for: interfaceLanguage))
+          .font(.callout)
+          .textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .font(.system(size: 12))
+  }
+
+  private var projectURL: URL { URL(string: "https://github.com/\(AppUpdater.repository)")! }
+
+  private func projectLink(_ title: String, icon: String, url: URL) -> some View {
+    Link(destination: url) {
+      HStack {
+        Image(systemName: icon).frame(width: 18).foregroundStyle(.secondary)
+        Text(title).foregroundStyle(.primary)
+        Spacer()
+        Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
 

@@ -15,14 +15,20 @@ Source: https://github.com/steipete/CodexBar/tree/a8eb7b8c4cd4ed00f8483831a78a9f
 - CodexBar 0.60.2-0.60.5 adds resilient Codex/Claude cost history, last-known usage
   retention during transient failures, current Antigravity structured-report fallback,
   Cursor Enterprise budgets, Kimi ratio-pool quotas, Copilot seat credits and OpenCode
-  Monthly selection. IsLandToken receives these collector fixes through the pinned CLI;
-  it does not duplicate the upstream account, billing or settings UI.
+  Monthly selection. IsLandToken receives these collector fixes through the pinned CLI.
+- Provider IDs and display names match [CodexBar v0.86.0](https://github.com/steipete/CodexBar/blob/v0.86.0/docs/provider-ids.md).
+  The 112 [upstream template SVGs](https://github.com/steipete/CodexBar/tree/v0.86.0/Sources/CodexBar/Resources)
+  cover all 116 providers using the upstream icon aliases for OpenAI, Azure OpenAI, Alibaba Token Plan,
+  and Moonshot. Provider defaults use the same branding colors as CodexBar, with saved local overrides taking precedence.
+- Provider connection controls in IsLandToken use the collector's capability list and shared config.
+  They support source selection, supported API keys, browser or manual cookies, and Copilot device
+  sign-in. Provider-specific billing settings and saved account management stay with the collector.
 
-The bundled collector is pinned to CodexBar CLI **0.84.0**. Run `script/update_codexbar_cli.sh` after building a
+The bundled collector is pinned to CodexBar CLI **0.86.0**. Run `script/update_codexbar_cli.sh` after building a
 clean app to install the SHA-256-pinned Apple Silicon CLI and its resource bundle.
 The normal build preserves installed helpers.
 
 Validation: parser fixtures, cache round trip, existing store/popup regression suites, app build, CLI version and artifact checksum. Live provider account access is not part of this validation. This is a targeted compatibility update, not a port of all upstream billing/account-management features.
 
-IsLandToken bundles CLI **0.84.0** with the upstream Qoder plugin for `qoder.com` and `qoder.com.cn`.
+IsLandToken bundles CLI **0.86.0** with the upstream Qoder plugin for `qoder.com` and `qoder.com.cn`.
 For manual cookies, use a Qoder CN request capture that includes the China URL or Host header.

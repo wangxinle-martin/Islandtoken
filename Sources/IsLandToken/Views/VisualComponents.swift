@@ -111,13 +111,24 @@ struct ProviderIcon: View {
   var size: CGFloat = 22
   var color: Color? = nil
   private static let images: [Provider: NSImage] = Dictionary(
-    uniqueKeysWithValues: Provider.allCases.compactMap { provider in
-      guard let url = AppResourceBundle.bundle.url(forResource: provider.rawValue, withExtension: "svg"),
+    uniqueKeysWithValues: Provider.catalog.compactMap { provider in
+      guard let url = AppResourceBundle.bundle.url(
+        forResource: providerIconResource(provider), withExtension: "svg"),
         let image = NSImage(contentsOf: url)
       else { return nil }
       image.isTemplate = true
       return (provider, image)
     })
+  private static func providerIconResource(_ provider: Provider) -> String {
+    // Four catalog entries share another provider's template in CodexBar.
+    switch provider {
+    case .openai, .azureOpenAI: Provider.codex.rawValue
+    case .alibabaTokenPlan: Provider.alibabaCodingPlan.rawValue
+    case .moonshot: Provider.kimi.rawValue
+    default: provider.rawValue
+    }
+  }
+
   var body: some View {
     Group {
       if let image = Self.images[provider] {

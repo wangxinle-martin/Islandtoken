@@ -20,38 +20,43 @@ enum UsageService {
   static func fetch(
     _ provider: Provider, preferences: Preferences, authorizeBrowserCookies: Bool = false
   ) async throws -> UsageReading {
-    if provider.supportsLocalCollection {
-      do { return try await direct(provider) } catch {
-        if let cli = resolveCLI(custom: preferences.cliPath) {
-          return try await codexBar(provider, cli: cli)
-        }
+    let cli = providerCLI(provider, custom: preferences.cliPath)
+    let configuredSource = provider.supportsLocalCollection && cli != nil
+      ? try? ProviderConnection.configuredSource(for: provider) : nil
+    if provider.supportsLocalCollection, !authorizeBrowserCookies,
+      configuredSource == nil || configuredSource == "auto"
+    {
+      do { return try await direct(provider) } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        if let cli { return try await codexBar(provider, cli: cli) }
         throw error
       }
     }
-    // Use the installed CodexBar helper for Qoder when available. Its browser
-    // Keychain authorization is tied to that executable's signing identity.
-    guard let cli = resolveCLI(custom: preferences.cliPath, preferInstalledApp: provider == .qoder)
-    else {
+    guard let cli else {
       throw UsageError.message("未找到本地登录或 CodexBar 采集程序。")
     }
-    if provider == .qoder, authorizeBrowserCookies {
-      // Explicit settings action only. Use the same helper for authorization and collection.
-      // Retry usage even if the import fails so the provider reports its current status.
+    if authorizeBrowserCookies {
+      // Refresh the same helper's cache, then collect with the saved source.
       do {
         _ = try await ProcessRunner.run(
-          cli,
-          arguments: ["cookie", "refresh", "--provider", provider.rawValue,
-                      "--allow-keychain-prompt", "--format", "json"],
-          timeout: 120)
+          cli, arguments: ["cookie", "refresh", "--provider", provider.rawValue,
+                           "--allow-keychain-prompt", "--format", "json"], timeout: 120)
       } catch is CancellationError {
         throw CancellationError()
       } catch {}
     }
     return try await codexBar(provider, cli: cli)
   }
+
+  static func providerCLI(_ provider: Provider, custom: String) -> String? {
+    // Qoder's existing browser authorization is tied to the helper's signing identity.
+    resolveCLI(custom: custom, preferInstalledApp: provider == .qoder)
+  }
+
   private static func codexBar(_ provider: Provider, cli: String) async throws -> UsageReading {
     let data = try await ProcessRunner.run(
-      cli, arguments: ["usage", "--provider", provider.rawValue, "--format", "json", "--source", "auto"])
+      cli, arguments: ["usage", "--provider", provider.rawValue, "--format", "json"])
     return try UsageParser.codexBar(data, provider: provider)
   }
   private static func direct(_ provider: Provider) async throws -> UsageReading {
@@ -65,6 +70,9 @@ enum UsageService {
     request.timeoutInterval = 30
     request.setValue("Bearer \(localCredentials.accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let accountID = localCredentials.accountID {
+      request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
+    }
     if provider == .claude {
       request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
       request.setValue("claude-code/2.1.121", forHTTPHeaderField: "User-Agent")
@@ -86,6 +94,19 @@ enum UsageService {
     // The quota endpoints intentionally omit profile data. Use only the email claim already
     // present in the local OAuth identity token; do not make a second profile request.
     reading.accountEmail = localCredentials.accountEmail
+    if provider == .codex {
+      // Reuse the same account-scoped credential snapshot as the quota request.
+      var creditsRequest = request
+      creditsRequest.url = URL(string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")
+      creditsRequest.timeoutInterval = 5
+      creditsRequest.cachePolicy = .reloadIgnoringLocalCacheData
+      if let (creditData, response) = try? await session.data(for: creditsRequest),
+        (response as? HTTPURLResponse)?.statusCode == 200
+      {
+        reading.resetCredits = UsageParser.codexResetCredits(creditData)
+      }
+      try Task.checkCancellation()
+    }
     return reading
   }
   private static func credentials(_ provider: Provider) throws -> LocalCredentials {
@@ -100,7 +121,9 @@ enum UsageService {
         let tokens = root["tokens"] as? [String: Any],
         let token = tokens["access_token"] as? String, !token.isEmpty
       {
-        return .init(accessToken: token, accountEmail: email(from: tokens["id_token"] as? String))
+        return .init(
+          accessToken: token, accountEmail: email(from: tokens["id_token"] as? String),
+          accountID: tokens["account_id"] as? String)
       }
       throw UsageError.message("未找到 Codex OAuth 登录，请先运行 codex login。")
     }
@@ -157,6 +180,7 @@ enum UsageService {
 private struct LocalCredentials: Sendable {
   let accessToken: String
   let accountEmail: String?
+  var accountID: String? = nil
 }
 
 private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {

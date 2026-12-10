@@ -58,6 +58,9 @@ import Foundation
         ("release versions", suite.testReleaseVersions),
         ("upstream Codex additional limits", suite.testAdditionalCodexLimits),
         ("local provider catalog", suite.testLocalProviderCatalog),
+        ("popup card visibility", suite.testPopupCardVisibility),
+        ("adaptive refresh policy", suite.testRefreshCadence),
+        ("Codex reset credit inventory and CLI summary", suite.testCodexResetCredits),
       ]
       for (name, check) in checks {
         try check()
@@ -69,12 +72,92 @@ import Foundation
 #endif
 
 final class UsageParserTests: XCTestCase {
+  func testRefreshCadence() throws {
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let lastOpen = now.addingTimeInterval(-3 * 3600)
+    func interval(_ mode: RefreshCadence, _ open: Date?, active: Bool = false,
+      lowPower: Bool = false, thermal: Bool = false) -> Int?
+    {
+      mode.interval(now: now, lastOpen: open, agentActive: active,
+                    lowPower: lowPower, thermalPressure: thermal)
+    }
+    XCTAssertNil(interval(.manual, now, lowPower: true))
+    XCTAssertEqual(interval(.twoMinutes, nil), 2)
+    XCTAssertEqual(interval(.adaptive, now), 2)
+    XCTAssertEqual(interval(.adaptive, now.addingTimeInterval(-900)), 5)
+    XCTAssertEqual(interval(.adaptive, lastOpen, active: true), 15)
+    XCTAssertEqual(interval(.agentAware, lastOpen, active: true), 5)
+    XCTAssertEqual(interval(.agentAware, nil), 30)
+    XCTAssertEqual(interval(.adaptive, now, thermal: true), 30)
+    XCTAssertEqual(interval(.oneMinute, now, lowPower: true), 30)
+  }
+
+  func testPopupCardVisibility() throws {
+    var prefs = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
+    prefs.normalize()
+    XCTAssertEqual(prefs.popupProviders, [.claude, .codex])
+    prefs.enabled.append(.qoder)
+    XCTAssertFalse(prefs.showsPopupCard(for: .qoder))
+    prefs.setShowsPopupCard(true, for: .qoder)
+    prefs.setShowsPopupCard(false, for: .codex)
+    let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
+    XCTAssertEqual(restored.popupProviders, [.claude, .qoder])
+    XCTAssertTrue(restored.visibleIslandSides.contains { $0.provider == .codex })
+    XCTAssertTrue(restored.providersToFetch.contains(.codex))
+    prefs.enabled.removeAll { $0 == .qoder }
+    XCTAssertEqual(prefs.popupProviders, [.claude])
+  }
+
+  func testCodexResetCredits() throws {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let data = Data("""
+      {"credits":[
+        {"id":"future","reset_type":"codex_rate_limits","status":"available","expires_at":1800003600},
+        {"id":"future","reset_type":"codex_rate_limits","status":"available","expires_at":1800003600},
+        {"id":"expired","reset_type":"codex_rate_limits","status":"available","expires_at":1800000000},
+        {"id":"used","reset_type":"codex_rate_limits","status":"redeemed","expires_at":null},
+        {"id":"invalid","reset_type":"codex_rate_limits","status":"available","expires_at":"invalid"},
+        {"id":"permanent","reset_type":"codex_rate_limits","status":"available","expires_at":null}
+      ]}
+      """.utf8)
+    let credits = UsageParser.codexResetCredits(data, now: now)
+    XCTAssertEqual(credits?.count, 2)
+    XCTAssertEqual(credits?.first?.expiresAt, now.addingTimeInterval(3600))
+    XCTAssertNil(credits?.last?.expiresAt)
+    XCTAssertNil(UsageParser.codexResetCredits(Data("{}".utf8), now: now))
+    XCTAssertEqual(UsageParser.codexResetCredits(Data(#"{"credits":[]}"#.utf8), now: now)?.count, 0)
+
+    let cli = Data("""
+      [{"provider":"codex","source":"oauth","usage":{},
+        "resetCredits":{"available":3,"nextExpiresAt":"2027-02-01T09:00:00Z"}}]
+      """.utf8)
+    let reading = try UsageParser.codexBar(cli, provider: .codex)
+    XCTAssertEqual(reading.resetCreditSummary?.available, 3)
+    XCTAssertEqual(
+      reading.resetCreditSummary?.nextExpiresAt,
+      ISO8601DateFormatter().date(from: "2027-02-01T09:00:00Z"))
+    XCTAssertNil(reading.resetCredits)
+  }
+
   func testLocalProviderCatalog() throws {
     XCTAssertEqual(Provider(rawValue: "azureopenai"), .azureOpenAI)
     XCTAssertEqual(Provider(rawValue: "alibaba"), .alibabaCodingPlan)
     XCTAssertEqual(Provider(rawValue: "clawrouter"), .clawrouter)
     XCTAssertTrue(Provider.allCases.contains(.openai))
     XCTAssertTrue(Provider.allCases.contains(.ibmbob))
+    XCTAssertEqual(Provider.catalog.count, 116)
+    XCTAssertTrue(Provider.catalog.contains(.morse))
+    XCTAssertEqual(Provider.morse.defaultColorHex, "#44566B")
+    XCTAssertEqual(Provider.codex.defaultColorHex, "#49A3B0")
+    var colors = Preferences()
+    colors.setColorHex("#123456", for: .codex)
+    XCTAssertEqual(colors.colorHex(for: .codex), "#123456")
+    colors.setColorHex(Provider.codex.defaultColorHex, for: .codex)
+    XCTAssertNil(colors.providerColors[Provider.codex.rawValue])
+    XCTAssertTrue(Provider.catalog.contains(.trustedrouter))
+    XCTAssertTrue(Provider.catalog.contains(.googledeveloper))
+    XCTAssertFalse(Provider.catalog.contains(.crof))
+    XCTAssertEqual(try JSONDecoder().decode(Provider.self, from: Data(#""crof""#.utf8)), .crof)
     XCTAssertTrue(Provider.codex.supportsLocalCollection)
     XCTAssertTrue(Provider.claude.supportsLocalCollection)
     XCTAssertFalse(Provider.perplexity.supportsLocalCollection)

@@ -316,7 +316,7 @@ struct SideHeadline: View {
   ) -> some View {
     HStack(spacing: 4) {
       if revealed && configuration.showIcon {
-        ProviderIcon(provider: configuration.provider, size: 13, color: store.demoTint ?? providerColor)
+        ProviderIcon(provider: configuration.provider, size: 13, color: providerColor)
           .transition(.opacity)
       }
       if revealed && configuration.showName {
@@ -327,7 +327,7 @@ struct SideHeadline: View {
       ForEach(Array(windowIDs.enumerated()), id: \.element) { index, id in
         if index > 0 {
           Text("|").font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(store.demoTint ?? providerColor)
+            .foregroundStyle(providerColor)
         }
         quota(reading?.window(id), id: id, canShowPace: reading?.error == nil, now: now)
           .help(
@@ -346,23 +346,25 @@ struct SideHeadline: View {
     let remaining = store.preferences.remaining
     let percent = window?.percent(remaining: remaining)
     let styles = configuration.displayStyles(revealed: revealed, hasQuota: percent != nil)
-    let alertColor = quotaAlertColor(window, canShowPace: canShowPace, now: now)
+    let quotaTint = lowQuotaTint(window)
+    let tint = quotaTint ?? providerColor
+    let paceMarker = quotaTint == nil ? deficitMarker(window, canShowPace: canShowPace, now: now) : nil
     return HStack(alignment: .center, spacing: 4) {
       ForEach(styles) { style in
         if style == .number {
           DigitFlipText(
             text: percent.map { String(format: "%.0f", $0) } ?? "—",
             active: store.effectiveRefreshAnimation == .digitFlip && store.refreshAnimationActive,
-            color: providerColor,
+            color: tint,
             showsPercentSign: revealed && percent != nil,
-            alertColor: alertColor)
+            alertColor: paceMarker)
         } else {
           QuotaGauge(
             value: percent, style: style,
-            color: style == .sparkline ? store.demoTint ?? providerColor : providerColor,
+            color: tint,
             samples: style == .sparkline
               ? store.history(provider: configuration.provider, windowID: id) : [],
-            remaining: remaining, compact: true, alertColor: alertColor)
+            remaining: remaining, compact: true, alertColor: paceMarker)
         }
       }
     }
@@ -371,17 +373,19 @@ struct SideHeadline: View {
     store.preferences.providerColor(configuration.provider)
   }
 
-  private func quotaAlertColor(_ window: QuotaWindow?, canShowPace: Bool, now: Date) -> Color? {
+  private func lowQuotaTint(_ window: QuotaWindow?) -> Color? {
     guard let window, let remaining = window.remainingPercent else { return nil }
     if let demoTint = store.demoTint { return demoTint }
     guard store.preferences.alerts else { return nil }
     if remaining <= store.preferences.criticalPercent { return .red }
     if remaining <= store.preferences.warningPercent { return .orange }
-    if canShowPace, !store.demoMode,
-      UsagePaceText.quotaPace(window, provider: configuration.provider, now: now)?.isInDeficit == true
-    {
-      return .yellow
-    }
     return nil
+  }
+
+  private func deficitMarker(_ window: QuotaWindow?, canShowPace: Bool, now: Date) -> Color? {
+    guard canShowPace, !store.demoMode, store.preferences.alerts, let window,
+      UsagePaceText.quotaPace(window, provider: configuration.provider, now: now)?.isInDeficit == true
+    else { return nil }
+    return .yellow
   }
 }

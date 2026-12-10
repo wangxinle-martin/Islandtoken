@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   static weak var shared: AppDelegate?
   var island: IslandController?
   private var dashboard: NSWindow?
+  private var menuObserver: NSObjectProtocol?
   private var wakeObserver: NSObjectProtocol?
   private var languageObserver: NSObjectProtocol?
   private var verificationTimer: Timer?
@@ -169,6 +170,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       NSApp.applicationIconImage = icon
     }
     let store = AppStore.shared
+    menuObserver = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+    ) { notification in
+      MainActor.assumeIsolated {
+        guard let menu = notification.object as? NSMenu,
+          menu.items.contains(where: { $0.title == T("退出 IsLandToken") && $0.keyEquivalent == "q" })
+        else { return }
+        store.menuOpened()
+      }
+    }
     resetSubscription = store.$resetEvent.dropFirst().sink { [weak self] _ in self?.showConfetti() }
     island = IslandController(store: store)
     if CommandLine.arguments.contains("--demo") { store.setDemo(true) }
@@ -306,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
   func applicationWillTerminate(_ notification: Notification) {
+    if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     AppUpdater.shared.stopAutomaticChecks()
     if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
   }

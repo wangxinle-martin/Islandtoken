@@ -1,3 +1,25 @@
+## IsLandToken 0.6.2(1)
+
+### 中文
+
+- 同步 CodexBar 0.86.0 的 116 个提供商，新增 Morse，并更新图标和默认强调色。
+- 在 IsLandToken 内配置提供商数据源、API Key 和 Cookie。每个提供商可单独控制弹窗卡片的显示。
+- Codex 弹窗显示限额重置卡的可用次数和到期时间。Qoder 弹窗显示已用和总 Credits。
+- 通用设置新增八档刷新间隔、打开详情时刷新和低功耗模式。低额度告警会直接改变对应额度图表或数字的颜色。
+- 改善设置侧栏点击、提供商详情布局和关于页，当前版本更新内容直接展开。
+
+> 支持 Apple Silicon 和 macOS 14+。此版本采用临时签名，未进行 Apple 公证。
+
+### English
+
+- Sync all 116 providers from CodexBar 0.86.0, including the new Morse provider, with updated icons and default accent colors.
+- Configure provider sources, API keys, and cookies inside IsLandToken. Control popup card visibility for each provider.
+- The Codex popup shows available limit reset credits and expiration times. The Qoder popup shows used and total credits.
+- General settings now include eight refresh modes, refresh on open, and Low Power Mode. Low quota alerts tint the affected gauge or number.
+- Improve Settings sidebar clicks, provider detail layout, and the About page. Current release notes are shown in full.
+
+> Supports Apple Silicon and macOS 14+. This build is ad hoc signed and has not been notarized by Apple.
+
 ## IsLandToken 0.6.1(1)
 
 ### 中文

@@ -107,13 +107,11 @@ struct HistoryView: View {
   private var timeFilter: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(T("时间范围")).font(.caption).foregroundStyle(.secondary)
-      Picker(T("时间范围"), selection: $period) {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
         ForEach(Period.allCases, id: \.self) { option in
-          Text(option.title).tag(option)
+          TileChoice(selection: $period, value: option) { Text(option.title) }
         }
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
 
       if period == .custom {
         VStack(alignment: .leading, spacing: 8) {

@@ -36,10 +36,13 @@ final class AppStore: ObservableObject {
       // MenuBarExtra writes its insertion binding during scene reconciliation, even
       // when unchanged. Reject no-op writes BEFORE @Published sends objectWillChange.
       guard corrected != storedPreferences else { return }
+      let cadenceChanged = corrected.refreshMinutes != storedPreferences.refreshMinutes
+        || corrected.lowPowerMode != storedPreferences.lowPowerMode
       storedPreferences = corrected
       if let data = try? JSONEncoder().encode(corrected) {
         defaults.set(data, forKey: "preferences.v1")
       }
+      if cadenceChanged { schedule() }
     }
   }
   @Published var readings: [Provider: UsageReading] = [:]
@@ -94,16 +97,51 @@ final class AppStore: ObservableObject {
   @Published private(set) var agentActive = false
   private let activityMonitor = AgentActivityMonitor()
   private var lastRefreshFinished: Date?
-  var effectiveRefreshMinutes: Int {
-    preferences.refreshMinutes == 0 ? (agentActive ? 1 : 5) : preferences.refreshMinutes
+  private var lastMenuOpen: Date?
+  private var lastActivityProbe: Date?
+  private var cadence: RefreshCadence {
+    RefreshCadence(rawValue: preferences.refreshMinutes) ?? .fiveMinutes
   }
+  private var lowPower: Bool {
+    preferences.lowPowerMode == .on
+      || (preferences.lowPowerMode == .automatic && ProcessInfo.processInfo.isLowPowerModeEnabled)
+  }
+  private var thermalPressure: Bool {
+    [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
+  }
+  private var automaticInterval: Int? {
+    cadence.interval(now: Date(), lastOpen: lastMenuOpen, agentActive: agentActive,
+                     lowPower: lowPower, thermalPressure: thermalPressure)
+  }
+  var effectiveRefreshMinutes: Int { automaticInterval ?? 30 }
   var refreshDescription: String {
-    preferences.refreshMinutes == 0
-      ? "自适应 · \(agentActive ? "活跃" : "空闲") · \(effectiveRefreshMinutes) 分钟"
-      : "\(preferences.refreshMinutes) 分钟"
+    automaticInterval.map { "\($0) 分钟" } ?? "仅手动"
   }
+
+  func menuOpened() {
+    guard !demoMode else { return }
+    lastMenuOpen = Date()
+    if cadence.isAdaptive { schedule() }
+    guard preferences.refreshOnOpen, cadence != .manual, !lowPower, !thermalPressure,
+      lastRefreshFinished.map({ Date().timeIntervalSince($0) >= 60 }) ?? true
+    else { return }
+    startAutomaticRefresh()
+  }
+
+  private func startAutomaticRefresh() {
+    guard !demoMode, !refreshing, automaticRefreshTask == nil, cadence != .manual else { return }
+    automaticRefreshTask = Task { [weak self] in
+      guard let self else { return }
+      defer { if !Task.isCancelled { self.automaticRefreshTask = nil } }
+      guard !Task.isCancelled else { return }
+      await self.refresh()
+      if !Task.isCancelled { await self.refreshCosts() }
+    }
+  }
+
   private var dataGeneration = UUID()
   private var refreshTask: Task<Void, Never>?
+  private var automaticRefreshTask: Task<Void, Never>?
   // Separate from UI flags: demo switching must not release an in-flight collector.
   private var collectionBusy = false
 
@@ -126,15 +164,19 @@ final class AppStore: ObservableObject {
   init(defaults: UserDefaults = .standard, directory: URL? = nil) {
     self.defaults = defaults
     demoPreset = defaults.string(forKey: "demoPreset").flatMap(DemoPreset.init(rawValue:)) ?? .full
-    let saved = defaults.data(forKey: "preferences.v1")
-    var prefs =
-      saved.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
-    prefs.normalize()
-    storedPreferences = prefs
-    self.directory =
+    let storeDirectory =
       directory
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("IsLandToken")
+    let saved = defaults.data(forKey: "preferences.v1")
+    var prefs =
+      saved.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
+    if saved == nil, !FileManager.default.fileExists(atPath: storeDirectory.path) {
+      prefs.refreshMinutes = RefreshCadence.adaptive.rawValue
+    }
+    prefs.normalize()
+    storedPreferences = prefs
+    self.directory = storeDirectory
     if let data = try? Data(contentsOf: self.directory.appendingPathComponent("history.json")),
       let value = try? JSONDecoder().decode([Sample].self, from: data)
     {
@@ -146,49 +188,51 @@ final class AppStore: ObservableObject {
       readings = Dictionary(value.map { ($0.provider, $0) }, uniquingKeysWith: { _, new in new })
     }
   }
-  func start() { schedule(immediate: true) }
+  func start() {
+    if defaults.data(forKey: "preferences.v1") == nil,
+      let data = try? JSONEncoder().encode(preferences)
+    {
+      defaults.set(data, forKey: "preferences.v1")
+    }
+    schedule(immediate: true)
+  }
   func schedule(immediate: Bool = false) {
     refreshTask?.cancel()
-    guard !demoMode else {
+    guard !demoMode, let interval = automaticInterval else {
       nextRefresh = nil
+      automaticRefreshTask?.cancel()
+      automaticRefreshTask = nil
       return
+    }
+    if immediate, !lowPower || lastRefreshFinished == nil
+      || Date().timeIntervalSince(lastRefreshFinished ?? .distantPast) >= Double(interval * 60)
+    {
+      startAutomaticRefresh()
     }
     if lastRefreshFinished == nil { lastRefreshFinished = Date() }
     refreshTask = Task { [weak self] in
-      guard let self else { return }
-      if immediate {
-        await self.refresh()
-        guard !Task.isCancelled, !self.demoMode else { return }
-        await self.refreshCosts()
-      }
       while !Task.isCancelled {
-        let adaptive = self.preferences.refreshMinutes == 0
-        if adaptive {
-          let active = await self.activityMonitor.isActive(
-            providers: self.preferences.providersToFetch)
+        guard let self, self.automaticInterval != nil else { return }
+        if self.cadence == .agentAware, !self.lowPower, !self.thermalPressure,
+          self.lastActivityProbe.map({ Date().timeIntervalSince($0) >= 30 }) ?? true
+        {
+          self.lastActivityProbe = Date()
+          let active = await self.activityMonitor.isActive(providers: self.preferences.providersToFetch)
           guard !Task.isCancelled, !self.demoMode else { return }
-          self.agentActive = active
+          if self.agentActive != active { self.agentActive = active }
         }
-        let interval = Double(self.effectiveRefreshMinutes * 60)
-        let due = (self.lastRefreshFinished ?? Date()).addingTimeInterval(interval)
-        self.nextRefresh = due
-        let delay = max(0, due.timeIntervalSinceNow)
-        do { try await Task.sleep(for: .seconds(adaptive ? min(15, delay) : delay)) } catch {
-          return
-        }
-        guard !Task.isCancelled, !self.demoMode else { return }
-        if Date() >= due {
-          if self.refreshing {
-            do { try await Task.sleep(for: .seconds(15)) } catch { return }
-          } else {
-            await self.refresh()
-            guard !Task.isCancelled, !self.demoMode else { return }
-            await self.refreshCosts()
-          }
-        }
+        guard let minutes = self.automaticInterval else { return }
+        let due = (self.lastRefreshFinished ?? Date()).addingTimeInterval(Double(minutes * 60))
+        if self.nextRefresh != due { self.nextRefresh = due }
+        let delay = due.timeIntervalSinceNow
+        if delay <= 0 { self.startAutomaticRefresh() }
+        let recheck = self.cadence.isAdaptive || self.preferences.lowPowerMode == .automatic
+        let sleep = delay <= 0 ? 5 : recheck ? min(30, delay) : delay
+        do { try await Task.sleep(for: .seconds(sleep)) } catch { return }
       }
     }
   }
+
   func refresh() async {
     guard !refreshing, !demoMode else { return }
     refreshing = true
@@ -340,6 +384,8 @@ final class AppStore: ObservableObject {
     dataGeneration = UUID()
     refreshTask?.cancel()
     refreshTask = nil
+    automaticRefreshTask?.cancel()
+    automaticRefreshTask = nil
     refreshing = false
     refreshingCost = false
     nextRefresh = nil
@@ -470,7 +516,13 @@ final class AppStore: ObservableObject {
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try JSONEncoder().encode(samples).write(
         to: directory.appendingPathComponent("history.json"), options: .atomic)
-      try JSONEncoder().encode(Array(readings.values)).write(
+      let cachedReadings = readings.values.map { reading in
+        var cached = reading
+        cached.resetCredits = nil
+        cached.resetCreditSummary = nil
+        return cached
+      }
+      try JSONEncoder().encode(cachedReadings).write(
         to: directory.appendingPathComponent("readings.json"), options: .atomic)
     } catch { notice = "本地历史保存失败，本次数据仍可查看。" }
   }

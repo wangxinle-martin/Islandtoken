@@ -8,7 +8,7 @@ public enum UsageError: LocalizedError {
 /// Retains quota metadata and the display email; never stores credentials or raw provider responses.
 public enum UsageParser {
   public static let browserCookieKeychainError =
-    "浏览器 Cookie 需要钥匙串权限，请在 CodexBar 中刷新 Cookie 来源并授权。"
+    "浏览器 Cookie 需要钥匙串权限，请在连接设置中授权浏览器。"
 
   public static func date(_ value: Any?) -> Date? {
     if let number = value as? Double, number.isFinite { return Date(timeIntervalSince1970: number) }
@@ -57,8 +57,34 @@ public enum UsageParser {
       source: "CodexBar · \(entry["source"] as? String ?? "auto")",
       plan: identity?["loginMethod"] as? String)
     reading.accountEmail = identity?["accountEmail"] as? String ?? identity?["email"] as? String
+    if provider == .codex, let summary = entry["resetCredits"] as? [String: Any],
+      let available = summary["available"] as? Int, available >= 0
+    {
+      reading.resetCreditSummary = .init(
+        available: available, nextExpiresAt: date(summary["nextExpiresAt"]))
+    }
     return reading
   }
+  public static func codexResetCredits(_ data: Data, now: Date = Date()) -> [ResetCredit]? {
+    guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+      let credits = root["credits"] as? [[String: Any]]
+    else { return nil }
+
+    var seen: Set<String> = []
+    return credits.compactMap { credit in
+      guard credit["reset_type"] as? String == "codex_rate_limits",
+        credit["status"] as? String == "available",
+        let id = credit["id"] as? String, !id.isEmpty
+      else { return nil }
+      let rawExpiry = credit["expires_at"]
+      let expiresAt = date(rawExpiry)
+      guard rawExpiry == nil || rawExpiry is NSNull || expiresAt != nil,
+        expiresAt.map({ $0 > now }) ?? true, seen.insert(id).inserted
+      else { return nil }
+      return ResetCredit(expiresAt: expiresAt)
+    }
+  }
+
   public static func title(provider: Provider, id: String, minutes: Int?) -> String {
     if let minutes, minutes > 0 {
       if minutes >= 1440 { return "\(minutes / 1440) 天额度" }

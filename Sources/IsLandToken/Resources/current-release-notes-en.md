@@ -1,1 +1,5 @@
-- Fixed Qoder quota refresh when browser Keychain permission is required. Authorize from Qoder’s connection status to retry automatically.
+- Sync all 116 providers from CodexBar 0.86.0, including the new Morse provider, with updated icons and default accent colors.
+- Configure provider sources, API keys, and cookies inside IsLandToken. Control popup card visibility for each provider.
+- The Codex popup shows available limit reset credits and expiration times. The Qoder popup shows used and total credits.
+- General settings now include eight refresh modes, refresh on open, and Low Power Mode. Low quota alerts tint the affected gauge or number.
+- Improve Settings sidebar clicks, provider detail layout, and the About page. Current release notes are shown in full.

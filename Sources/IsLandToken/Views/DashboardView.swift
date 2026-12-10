@@ -18,8 +18,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
   }
 }
 
-/// A single native sidebar selection covers both application pages and providers.
-/// This keeps all rows on the exact same List selection/rendering path.
+/// Settings pages and providers share one selection for the detail pane.
 enum SidebarSelection: Hashable {
   case page(SettingsPage)
   case provider(Provider)
@@ -44,7 +43,7 @@ struct DashboardView: View {
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   @AppStorage("providerSortOrder") private var providerSortOrder = ProviderSortOrder.alphabetically.rawValue
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var selection: SidebarSelection? = .page(.general)
+  @State private var selection: SidebarSelection = .page(.general)
   @State private var providerSearch = ""
   @State private var previewExpanded = false
   @State private var demoSettingsPresented = false
@@ -204,11 +203,9 @@ struct DashboardView: View {
             Text(T("每一份额度，心中有数")).font(.system(size: 9)).foregroundStyle(.secondary)
           }
         }.padding(.horizontal, 18).padding(.top, 24).padding(.bottom, 25)
-        List(selection: $selection) {
+        List {
           ForEach(SettingsPage.allCases) { item in
-            pageRow(item)
-              .tag(SidebarSelection.page(item))
-              .padding(.vertical, 5)
+            sidebarButton(.page(item)) { pageRow(item) }
           }
           // Keep the provider controls in a normal list row so macOS does not add
           // a hover-only disclosure button as it would for a sidebar Section.
@@ -250,8 +247,6 @@ struct DashboardView: View {
             .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
             ForEach(filteredProviders) { provider in
               providerRow(provider)
-                .tag(SidebarSelection.provider(provider))
-                .padding(.vertical, 5)
             }
           }
         }
@@ -259,10 +254,17 @@ struct DashboardView: View {
       }.navigationSplitViewColumnWidth(min: 195, ideal: 210, max: 240)
     } detail: {
       ScrollView {
-        detailContent
-          .padding(30)
-          .frame(maxWidth: 1040)
-          .frame(maxWidth: .infinity)
+        Group {
+          if case .provider(let provider) = selection {
+            ProviderDetailView(store: store, provider: provider)
+              .id(provider)
+          } else {
+            detailContent
+          }
+        }
+        .padding(30)
+        .frame(maxWidth: 1040)
+        .frame(maxWidth: .infinity)
       }
     }
   }
@@ -291,27 +293,12 @@ struct DashboardView: View {
   @ViewBuilder
   private var detailContent: some View {
     VStack(alignment: .leading, spacing: 24) {
-      if store.demoMode {
-        HStack {
-          Label(T("演示模式：以下额度和趋势均为示例"), systemImage: "testtube.2")
-          Spacer()
-          Button(T("返回实时数据")) { store.setDemo(false) }
-        }
-        .font(.callout).padding(12).background(
-          .orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-      }
-      if let notice = store.notice {
-        Text(UserFacingText.value(notice)).font(.callout).foregroundStyle(.orange)
-      }
-      if case .provider(let provider) = selection {
-        ProviderDetailView(store: store, provider: provider)
-      } else {
-        switch selectedPage {
-        case .general: GeneralSettingsView(store: store)
-        case .overview: overview
-        case .island: IslandSettingsView(store: store)
-        case .about: AboutSettingsView()
-        }
+      SettingsStatusContent(store: store)
+      switch selectedPage {
+      case .general: GeneralSettingsView(store: store)
+      case .overview: overview
+      case .island: IslandSettingsView(store: store)
+      case .about: AboutSettingsView()
       }
     }
   }
@@ -335,7 +322,7 @@ struct DashboardView: View {
     .foregroundStyle(enabled ? .primary : .secondary)
     .help(T("管理提供商"))
     if enabled {
-      row
+      sidebarButton(.provider(provider)) { row }
         .background {
           IslandProviderLayoutRegion(role: .source(provider, click: {
             selection = .provider(provider)
@@ -346,9 +333,26 @@ struct DashboardView: View {
           Button(T("移到右侧")) { store.preferences.placeIslandProvider(provider, on: .right) }
         }
     } else {
-      row
+      sidebarButton(.provider(provider)) { row }
     }
   }
+
+  private func sidebarButton<Label: View>(
+    _ destination: SidebarSelection, @ViewBuilder label: () -> Label
+  ) -> some View {
+    Button {
+      selection = destination
+    } label: {
+      label()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selection == destination ? .isSelected : [])
+    .listRowBackground(selection == destination ? Color.accentColor.opacity(0.2) : nil)
+  }
+
   private func pageRow(_ item: SettingsPage) -> some View {
     Label {
       Text(item.title)
@@ -396,7 +400,7 @@ struct DashboardView: View {
   }
   private var filteredProviders: [Provider] {
     let query = providerSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let matching = Provider.allCases.filter {
+    let matching = Provider.catalog.filter {
       query.isEmpty || $0.name.lowercased().contains(query) || $0.rawValue.contains(query)
     }
     return matching.sorted { lhs, rhs in
@@ -406,6 +410,25 @@ struct DashboardView: View {
         if leftEnabled != rightEnabled { return leftEnabled }
       }
       return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+    }
+  }
+}
+
+struct SettingsStatusContent: View {
+  @ObservedObject var store: AppStore
+
+  var body: some View {
+    if store.demoMode {
+      HStack {
+        Label(T("演示模式：以下额度和趋势均为示例"), systemImage: "testtube.2")
+        Spacer()
+        Button(T("返回实时数据")) { store.setDemo(false) }
+      }
+      .font(.callout).padding(12).background(
+        .orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    }
+    if let notice = store.notice {
+      Text(UserFacingText.value(notice)).font(.callout).foregroundStyle(.orange)
     }
   }
 }

@@ -2,14 +2,18 @@
 # Install the reviewed upstream CLI release; no account data is copied.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.84.0"
-SHA256="77a318c6b904983711f1b7d248211b1bbd4a77b5e038258a79ba2258683f2603"
+VERSION="0.86.0"
+SHA256="5585c1235e2f043991fa952982e6e0533142341e1b9cba9ba2fac8c2ae1dcaf2"
 [[ "$(uname -m)" == arm64 ]] || { echo "This pinned artifact requires Apple Silicon." >&2; exit 1; }
 TARGET="$ROOT_DIR/dist/IsLandToken.app"
 [[ -d "$TARGET" ]] || { echo "Build the app first." >&2; exit 1; }
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
-curl --fail --location --silent --show-error "https://github.com/steipete/CodexBar/releases/download/v$VERSION/CodexBarCLI-v$VERSION-macos-arm64.tar.gz" -o "$STAGING/cli.tar.gz"
+if [[ -n "${1:-}" ]]; then
+    cp "$1" "$STAGING/cli.tar.gz"
+else
+    curl --fail --location --silent --show-error "https://github.com/steipete/CodexBar/releases/download/v$VERSION/CodexBarCLI-v$VERSION-macos-arm64.tar.gz" -o "$STAGING/cli.tar.gz"
+fi
 ACTUAL="$(shasum -a 256 "$STAGING/cli.tar.gz" | awk '{print $1}')"
 [[ "$ACTUAL" == "$SHA256" ]] || { echo "CLI checksum mismatch." >&2; exit 1; }
 tar -xzf "$STAGING/cli.tar.gz" -C "$STAGING"

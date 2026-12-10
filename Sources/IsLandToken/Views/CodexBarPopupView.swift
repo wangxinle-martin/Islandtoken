@@ -6,11 +6,7 @@ struct CodexBarPopupView: View {
   @ObservedObject var store: AppStore
   @ObservedObject var state: IslandState
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
-  private var providers: [Provider] {
-    store.preferences.visibleIslandSides.map(\.provider).reduce(into: []) {
-      if !$0.contains($1) { $0.append($1) }
-    }
-  }
+  private var providers: [Provider] { store.preferences.popupProviders }
   private var maximumMiddleHeight: CGFloat {
     max(
       120,
@@ -266,18 +262,31 @@ struct CodexBarPopupView: View {
     }
   }
   private func resetCredits(_ reading: UsageReading?, now: Date) -> CodexResetCreditsPresentation? {
-    let credits = (reading?.resetCredits ?? []).filter { $0.expiresAt.map { $0 > now } ?? true }
-      .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
-    guard !credits.isEmpty else { return nil }
+    guard let reading, reading.provider == .codex, reading.error == nil else { return nil }
+    let count: Int
+    let expiries: [Date?]
+    if let inventory = reading.resetCredits {
+      expiries = inventory.map(\.expiresAt)
+        .filter { $0.map { $0 > now } ?? true }
+        .sorted { ($0 ?? .distantFuture) < ($1 ?? .distantFuture) }
+      count = expiries.count
+    } else if let summary = reading.resetCreditSummary,
+      summary.nextExpiresAt.map({ $0 > now }) ?? true
+    {
+      count = summary.available
+      expiries = summary.nextExpiresAt.map { [$0] } ?? []
+    } else {
+      return nil
+    }
     let formatter = DateFormatter()
     formatter.locale = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
       ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
     formatter.dateFormat = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
       ? "MMM d, HH:mm" : "MM月dd日 HH:mm"
     return .init(
-      text: T("%d 次可用", credits.count),
-      items: credits.map {
-        let text = $0.expiresAt.map { formatter.string(from: $0) } ?? T("无到期时间")
+      text: T("%d 次可用", count),
+      items: expiries.map {
+        let text = $0.map { formatter.string(from: $0) } ?? T("无到期时间")
         return .init(expiryText: text, compactExpiryText: text)
       })
   }
@@ -320,14 +329,21 @@ struct CodexBarPopupView: View {
     let pace = !store.demoMode && store.readings[provider]?.error == nil
       ? UsagePaceText.quotaPace(window, provider: provider, now: now) : nil
     let detail = pace.map { UsagePaceText.weeklyDetail(provider: provider, pace: $0, now: now) }
+    // The Qoder plugin puts its absolute credits in the reset description,
+    // including when it also provides a separate reset timestamp.
+    let qoderCredits = provider == .qoder
+      ? window.resetDescription.flatMap { $0.hasSuffix(" credits") ? $0 : nil }
+      : nil
+    let resetText = qoderCredits != nil && window.resetsAt == nil
+      ? nil
+      : ResetLabel(window: window, absolute: store.preferences.absoluteResetTime).text(now: now)
     return .init(
       id: window.id, title: title,
       percent: window.percent(remaining: store.preferences.remaining) ?? 0,
       percentStyle: store.preferences.remaining ? .left : .used,
       statusText: window.usedPercent == nil ? T("暂无额度数据") : nil,
-      resetText: ResetLabel(window: window, absolute: store.preferences.absoluteResetTime).text(
-        now: now),
-      detailText: regenerationDetail(window), detailLeftText: detail?.leftLabel,
+      resetText: resetText,
+      detailText: qoderCredits ?? regenerationDetail(window), detailLeftText: detail?.leftLabel,
       detailRightText: detail?.rightLabel,
       pacePercent: pace.flatMap {
         $0.stage == .onTrack

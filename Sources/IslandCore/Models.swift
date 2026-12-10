@@ -9,25 +9,47 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
   case alibabaTokenPlan = "alibabatokenplan"
   case qwenCloud = "qwencloud"
   case factory, fireworks, gemini, antigravity, copilot, devin, zai, minimax, manus, kimi, kilo, kiro
-  case vertexai, augment, jetbrains, moonshot, amp, t3chat, ollama, synthetic, openrouter, elevenlabs
-  case warp, windsurf, zed, perplexity, mimo, doubao, sakana, mistral, deepseek, deepinfra
-  case codebuff, crof, venice, commandcode, qoder, stepfun, bedrock, grok, llmproxy
+  case vertexai, augment, jetbrains, moonshot, amp, t3chat, langdock, ollama, synthetic, openrouter
+  case elevenlabs, warp, windsurf, zed, perplexity, mimo, doubao, sakana
   case abacusai = "abacus"
+  case mistral, deepseek, deepinfra, codebuff, venice, commandcode, qoder, stepfun, bedrock, grok
   case groqcloud = "groq"
-  case litellm, deepgram, poe, chutes, neuralwatt, clawrouter, longcat, sub2api, wayfinder, zenmux
-  case aiand, zoommate, xai, notion, ibmbob
+  case llmproxy, litellm, bifrost, aixy, deepgram, soniox, poe, chutes, neuralwatt, helmcode
+  case clawrouter, longcat, sub2api, wayfinder, zenmux, aiand, zoommate, xai, xapi, notion, ibmbob
+  case nous, muse, coderabbit, replicate, huggingface, raycast, pi, v0, typesafe, hyper, gitkraken
+  case futureagi, devpass, atlascloud, vercel, llmman, xkiro, museai, lithosai, workbuddy, tavily
+  case linkup, tinyapi, exa, cosmic, aerostack, sailresearch, sofya, fal, flora, parallel
+  case claudeplatform, munito, traecn, chatbox, abliteration, opendesign, siliconflow, tripo
+  case googledeveloper, trustedrouter, morse
+  // Decode existing local preferences and readings that reference the retired provider.
+  case crof
+
+  public static let catalog = allCases.filter { $0 != .crof }
   public var id: String { rawValue }
   public var name: String {
     Self.displayNames[self] ?? rawValue.prefix(1).uppercased() + rawValue.dropFirst()
   }
+  // Display names follow the bundled CodexBar collector's provider catalog.
   private static let displayNames: [Provider: String] = [
-    .codex: "Codex", .openai: "OpenAI", .azureOpenAI: "Azure OpenAI", .claude: "Claude",
-    .clinepass: "ClinePass", .opencode: "OpenCode", .opencodego: "OpenCode Go",
-    .alibabaCodingPlan: "Alibaba Coding Plan", .alibabaTokenPlan: "Alibaba Token Plan",
-    .qwenCloud: "Qwen Cloud", .antigravity: "Antigravity", .copilot: "GitHub Copilot", .vertexai: "Vertex AI",
-    .t3chat: "T3 Chat", .openrouter: "OpenRouter", .elevenlabs: "ElevenLabs",
+    .openai: "OpenAI", .azureOpenAI: "Azure OpenAI", .clinepass: "ClinePass",
+    .opencode: "OpenCode", .opencodego: "OpenCode Go", .alibabaTokenPlan: "Alibaba Token Plan",
+    .qwenCloud: "Qwen Cloud", .factory: "Droid", .zai: "z.ai / GLM", .minimax: "MiniMax",
+    .kimi: "Kimi Code", .vertexai: "Vertex AI", .jetbrains: "JetBrains AI",
+    .moonshot: "Moonshot / Kimi Open Platform", .t3chat: "T3 Chat", .openrouter: "OpenRouter",
+    .elevenlabs: "ElevenLabs", .mimo: "Xiaomi MiMo", .sakana: "Sakana AI", .abacusai: "Abacus AI",
     .deepseek: "DeepSeek", .deepinfra: "DeepInfra", .commandcode: "Command Code",
-    .groqcloud: "GroqCloud", .llmproxy: "LLM Proxy", .xai: "xAI", .ibmbob: "IBM BOB"
+    .stepfun: "StepFun", .bedrock: "AWS Bedrock", .llmproxy: "LLM Proxy", .litellm: "LiteLLM",
+    .clawrouter: "ClawRouter", .longcat: "LongCat", .sub2api: "sub2api", .zenmux: "ZenMux",
+    .aiand: "ai&", .zoommate: "ZoomMate", .xai: "xAI", .xapi: "X API", .notion: "Notion AI",
+    .ibmbob: "IBM Bob", .nous: "Nous Portal", .muse: "Muse Code", .coderabbit: "CodeRabbit",
+    .huggingface: "Hugging Face", .v0: "v0", .typesafe: "TypeSafe", .hyper: "Charm Hyper",
+    .gitkraken: "GitKraken AI", .futureagi: "Future AGI", .devpass: "DevPass",
+    .atlascloud: "Atlas Cloud", .vercel: "Vercel AI Gateway", .llmman: "llmman", .xkiro: "xKiro",
+    .museai: "Muse (muse.ai)", .lithosai: "LithosAI", .workbuddy: "WorkBuddy", .tinyapi: "TinyApi",
+    .cosmic: "Cosmic AI", .sailresearch: "Sail Research", .fal: "fal", .flora: "FLORA",
+    .claudeplatform: "Claude Platform", .traecn: "Trae CN", .chatbox: "Chatbox AI",
+    .abliteration: "abliteration.ai", .opendesign: "OpenDesign", .siliconflow: "SiliconFlow",
+    .googledeveloper: "Google Developer Program", .trustedrouter: "TrustedRouter",
   ]
   public var supportsLocalCollection: Bool { self == .codex || self == .claude }
   public var supportsCost: Bool { false }
@@ -49,21 +71,47 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
       case .cursor: "https://cursor.com/dashboard"
       case .copilot: "https://github.com/settings/copilot"
       case .qoder: "https://qoder.com/account/usage"
+      case .morse: "https://console.trymorse.ai"
       default: "https://github.com/steipete/CodexBar"
       }
     return URL(string: address)!
   }
   public var defaultColorHex: String {
-    switch self {
-    case .codex, .openai: "#6BE6BF"
-    case .claude, .manus, .venice: "#E89E75"
-    case .antigravity, .gemini, .vertexai: "#87B0FF"
-    case .copilot, .kiro, .azureOpenAI: "#5F6FEF"
-    case .deepseek, .openrouter, .perplexity, .xai: "#3D9CFF"
-    case .zai, .qwenCloud, .alibabaCodingPlan, .alibabaTokenPlan: "#F59E0B"
-    default: "#28B6A8"
-    }
+    String(format: "#%06X", Self.defaultColors[self] ?? 0x28B6A8)
   }
+
+  // Default branding colors from CodexBar v0.86.0. Stored accent overrides take precedence.
+  private static let defaultColors: [Provider: UInt32] = [
+    .codex: 0x49A3B0, .openai: 0x0F826E, .azureOpenAI: 0x0078D4, .claude: 0xCC7C5E,
+    .clinepass: 0x5487C8, .cursor: 0xF54E00, .opencode: 0x3B82F6, .opencodego: 0x3B82F6,
+    .alibabaCodingPlan: 0xFF6A00, .alibabaTokenPlan: 0xFF6A00, .qwenCloud: 0x615CED,
+    .factory: 0xFF6B35, .fireworks: 0xF25B1C, .gemini: 0xAB87EA, .antigravity: 0x60BA7E,
+    .copilot: 0xA855F7, .devin: 0x317CFF, .zai: 0xE85A6A, .minimax: 0xFE603C, .manus: 0x34322D,
+    .kimi: 0xFE603C, .kilo: 0xF27027, .kiro: 0x9046FF, .vertexai: 0x4285F4, .augment: 0x1AA049,
+    .jetbrains: 0xFF3399, .moonshot: 0x205DEB, .amp: 0xF34E3F, .t3chat: 0xF56647,
+    .langdock: 0x5A4AE7, .ollama: 0x888888, .synthetic: 0x141414, .openrouter: 0x6467F2,
+    .elevenlabs: 0xEBEBE6, .warp: 0x938BB4, .windsurf: 0x34E8BB, .zed: 0x084EFF,
+    .perplexity: 0x20B2AA, .mimo: 0xFF6900, .doubao: 0x3370FF, .sakana: 0x2975DB,
+    .abacusai: 0x814EE8, .mistral: 0xFF5229, .deepseek: 0x4D6BFE, .deepinfra: 0x2A3275,
+    .codebuff: 0x00FF95, .venice: 0x3C8FDD, .commandcode: 0x8C4EDD, .qoder: 0x10B981,
+    .stepfun: 0x2196F2, .bedrock: 0x01A88D, .grok: 0x10A37F, .groqcloud: 0xF56844,
+    .llmproxy: 0x24B47E, .litellm: 0x4C89F0, .bifrost: 0x33C09E, .aixy: 0x123650,
+    .deepgram: 0x6467F2, .soniox: 0x253772, .poe: 0x5D5CDE, .chutes: 0x3184FF,
+    .neuralwatt: 0xD55934, .helmcode: 0x4934E1, .clawrouter: 0x596EF6, .longcat: 0x29E154,
+    .sub2api: 0x14B8A6, .wayfinder: 0x10A37F, .zenmux: 0x6C5CE7, .aiand: 0xE25C2B,
+    .zoommate: 0x0B5CFF, .xai: 0x8E8E93, .xapi: 0x71767B, .notion: 0x337EA9, .ibmbob: 0x0E61FA,
+    .nous: 0xD6A55C, .muse: 0x0668E1, .coderabbit: 0xFF5C35, .replicate: 0x000000,
+    .huggingface: 0xFFD21E, .raycast: 0xFF6363, .pi: 0x4D9ABF, .v0: 0x111111,
+    .typesafe: 0x111111, .hyper: 0xFF60FF, .gitkraken: 0x179287, .futureagi: 0x7857FC,
+    .devpass: 0x2563EB, .atlascloud: 0x5975F5, .vercel: 0xFFFFFF, .llmman: 0x6CC5B0,
+    .xkiro: 0x52C99B, .museai: 0x0668E1, .lithosai: 0x6B7280, .workbuddy: 0x0DC8A6,
+    .tavily: 0x78B0A1, .linkup: 0x202020, .tinyapi: 0xF97316, .exa: 0x0143D9,
+    .cosmic: 0x29ABE2, .aerostack: 0x6366F1, .sailresearch: 0x2C4681, .sofya: 0xB0B820,
+    .fal: 0x7C3AED, .flora: 0x111111, .parallel: 0x1D1C1A, .claudeplatform: 0xCC7C5E,
+    .munito: 0x702CF6, .traecn: 0x4D7CFE, .chatbox: 0x228BE6, .abliteration: 0x1B1B1B,
+    .opendesign: 0x202020, .siliconflow: 0x6E29F5, .tripo: 0xF8CF00, .googledeveloper: 0x5B8DEF,
+    .trustedrouter: 0xA9CDB9, .morse: 0x44566B,
+  ]
 }
 
 public enum ChartStyle: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -260,6 +308,35 @@ public struct IslandProviderLayout: Codable, Equatable, Sendable {
   public var configurations: [Provider: SideConfiguration] = [:]
 }
 
+public enum RefreshLowPowerMode: String, Codable, CaseIterable, Sendable {
+  case off, on, automatic
+}
+
+public enum RefreshCadence: Int, CaseIterable, Sendable {
+  case manual = -1
+  case adaptive = -2
+  case agentAware = 0
+  case oneMinute = 1
+  case twoMinutes = 2
+  case fiveMinutes = 5
+  case fifteenMinutes = 15
+  case thirtyMinutes = 30
+
+  public var isAdaptive: Bool { self == .adaptive || self == .agentAware }
+
+  public func interval(
+    now: Date, lastOpen: Date?, agentActive: Bool, lowPower: Bool, thermalPressure: Bool
+  ) -> Int? {
+    guard self != .manual else { return nil }
+    if lowPower || (isAdaptive && thermalPressure) { return 30 }
+    guard isAdaptive else { return rawValue }
+    let elapsed = lastOpen.map { now.timeIntervalSince($0) } ?? .infinity
+    if elapsed <= 5 * 60 { return 2 }
+    if elapsed <= 60 * 60 || (self == .agentAware && agentActive) { return 5 }
+    return elapsed < 4 * 60 * 60 ? 15 : 30
+  }
+}
+
 public struct Preferences: Codable, Equatable, Sendable {
   public var left = SideConfiguration(
     provider: .claude, style: .ring, windowIDs: ["primary", "secondary"])
@@ -276,6 +353,8 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var islandSideVisibility: IslandSideVisibility = .both
   private var islandLayout: IslandProviderLayout?
   public var refreshMinutes = 5
+  public var refreshOnOpen = false
+  public var lowPowerMode: RefreshLowPowerMode = .off
   public var sideWidth: Double = 124
   public var screenID = "auto"
   public var verticalOffset: Double = 0
@@ -292,6 +371,7 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var refreshAnimation: RefreshAnimationStyle = .random
   public var musicWaveStyle: MusicWaveStyle = .off
   public var providerColors: [String: String] = [:]
+  private var popupCardOverrides: [String: Bool] = [:]
   public init() {}
   private enum CodingKeys: String, CodingKey {
     case left, right, enabled, remaining, alwaysShow, hoverExpand, clickExpand, showMenuBarIcon,
@@ -299,7 +379,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     case refreshMinutes, sideWidth, screenID, verticalOffset, horizontalOffset, alerts, warningPercent,
       criticalPercent, cliPath, notifications, celebrateReset, absoluteResetTime,
       refreshDigitFlip, refreshMeteor, refreshAnimation, providerColors,
-      musicWaveStyle
+      musicWaveStyle, popupCardOverrides, refreshOnOpen, lowPowerMode
   }
   public init(from decoder: Decoder) throws {
     self.init()
@@ -320,6 +400,8 @@ public struct Preferences: Codable, Equatable, Sendable {
       ?? islandSideVisibility
     islandLayout = try c.decodeIfPresent(IslandProviderLayout.self, forKey: .islandLayout)
     refreshMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? refreshMinutes
+    refreshOnOpen = try c.decodeIfPresent(Bool.self, forKey: .refreshOnOpen) ?? refreshOnOpen
+    lowPowerMode = (try? c.decodeIfPresent(RefreshLowPowerMode.self, forKey: .lowPowerMode)) ?? lowPowerMode
     sideWidth = try c.decodeIfPresent(Double.self, forKey: .sideWidth) ?? sideWidth
     screenID = try c.decodeIfPresent(String.self, forKey: .screenID) ?? screenID
     verticalOffset = try c.decodeIfPresent(Double.self, forKey: .verticalOffset) ?? verticalOffset
@@ -340,6 +422,7 @@ public struct Preferences: Codable, Equatable, Sendable {
       try c.decodeIfPresent(RefreshAnimationStyle.self, forKey: .refreshAnimation)
       ?? (refreshDigitFlip ? .digitFlip : refreshMeteor ? .meteor : .sparkle)
     providerColors = try c.decodeIfPresent([String: String].self, forKey: .providerColors) ?? providerColors
+    popupCardOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .popupCardOverrides) ?? [:]
     let legacyMusic = try decoder.container(keyedBy: LegacyMusicKeys.self)
     let wasEnabled = try legacyMusic.decodeIfPresent(Bool.self, forKey: .musicWaveEnabled)
     if wasEnabled != false, let style = try c.decodeIfPresent(String.self, forKey: .musicWaveStyle) {
@@ -440,6 +523,21 @@ public struct Preferences: Codable, Equatable, Sendable {
       hoverExpand = newValue == .hover
     }
   }
+  public func showsPopupCard(for provider: Provider) -> Bool {
+    popupCardOverrides[provider.rawValue]
+      ?? visibleIslandSides.contains { $0.provider == provider }
+  }
+  public mutating func setShowsPopupCard(_ visible: Bool, for provider: Provider) {
+    popupCardOverrides[provider.rawValue] = visible
+  }
+  public var popupProviders: [Provider] {
+    (visibleIslandSides.map(\.provider) + enabled).reduce(into: []) { providers, provider in
+      if showsPopupCard(for: provider), !providers.contains(provider) {
+        providers.append(provider)
+      }
+    }
+  }
+
   public var providersToFetch: [Provider] {
     Provider.allCases
       .filter { enabled.contains($0) }
@@ -467,7 +565,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     // Legacy configurations could enable both triggers. Prefer their hover choice.
     if hoverExpand { clickExpand = false }
     // Hidden island entry points are unreachable; preserve the menu bar route.
-    refreshMinutes = [0, 1, 5, 15, 30].contains(refreshMinutes) ? refreshMinutes : 5
+    refreshMinutes = (RefreshCadence(rawValue: refreshMinutes) ?? .fiveMinutes).rawValue
     sideWidth = min(180, max(104, sideWidth.isFinite ? sideWidth : 124))
     verticalOffset = min(80, max(0, verticalOffset.isFinite ? verticalOffset : 0))
     horizontalOffset = min(1000, max(-1000, horizontalOffset.isFinite ? horizontalOffset : 0))
@@ -528,6 +626,10 @@ public struct ResetCredit: Codable, Sendable {
   public var expiresAt: Date?
   public init(expiresAt: Date?) { self.expiresAt = expiresAt }
 }
+public struct ResetCreditSummary: Codable, Sendable {
+  public let available: Int
+  public let nextExpiresAt: Date?
+}
 public struct UsageReading: Codable, Sendable {
   public var provider: Provider
   public var windows: [QuotaWindow]
@@ -538,6 +640,7 @@ public struct UsageReading: Codable, Sendable {
   public var credits: Double?
   public var error: String?
   public var resetCredits: [ResetCredit]?
+  public var resetCreditSummary: ResetCreditSummary?
   public init(
     provider: Provider, windows: [QuotaWindow] = [], updatedAt: Date = Date(), source: String,
     plan: String? = nil, credits: Double? = nil, error: String? = nil
