@@ -23,6 +23,9 @@ Source: https://github.com/steipete/CodexBar/tree/a8eb7b8c4cd4ed00f8483831a78a9f
 - Provider connection controls in IsLandToken use the collector's capability list and shared config.
   They support source selection, supported API keys, browser or manual cookies, and Copilot device
   sign-in. Provider-specific billing settings and saved account management stay with the collector.
+- CodexBar v0.86.0 `usage.providerCost.balance` is carried into IsLandToken for monetary prepaid
+  balances, independently of spend, budget limits, and quota percentages. Codex credit-denominated
+  balances use the same source as a fallback when the CLI's top-level credits are missing.
 
 The bundled collector is pinned to CodexBar CLI **0.86.0**. Run `script/update_codexbar_cli.sh` after building a
 clean app to install the SHA-256-pinned Apple Silicon CLI and its resource bundle.

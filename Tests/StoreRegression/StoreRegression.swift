@@ -38,6 +38,10 @@ struct StoreRegression {
       let script = """
         #!/bin/sh
         if [ "$*" = 'cookie refresh --provider qoder --allow-keychain-prompt --format json' ]; then
+          if [ -f "$(dirname "$0")/deny" ]; then
+            echo '[{"provider":"qoder","status":"failed"}]'
+            exit 1
+          fi
           touch "$(dirname "$0")/grant"
           echo '[{"provider":"qoder","status":"refreshed"}]'
         elif [ "$*" = 'usage --provider qoder --format json' ]; then
@@ -60,6 +64,11 @@ struct StoreRegression {
       precondition(store.readings[.qoder]?.error == nil)
       precondition(store.readings[.qoder]?.windows.first?.usedPercent == 25)
       precondition(store.samples.contains { $0.provider == .qoder && $0.used == 25 })
+      try! Data().write(to: directory.appendingPathComponent("deny"))
+      await store.refreshProvider(.qoder, authorizeBrowserCookies: true)
+      precondition(store.readings[.qoder]?.error == UsageService.browserAuthorizationFailed)
+      precondition(store.readings[.qoder]?.windows.first?.usedPercent == 25)
+      precondition(store.authorizingBrowserProvider == nil)
     }
     print("PASS Qoder explicit cookie authorization and quota retry")
     do {

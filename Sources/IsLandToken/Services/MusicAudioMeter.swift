@@ -10,6 +10,7 @@ final class MusicAudioMeter {
   private let samples = MusicAudioLevels()
 
   var levels: MusicWaveLevels? { samples.read() }
+  var smoothedLevels: MusicWaveLevels? { samples.read(smoothed: true) }
 
   // Only the controller's main actor changes the tap and its aggregate device.
   func follow(_ playingProcesses: [AudioObjectID]) {
@@ -77,16 +78,18 @@ final class MusicAudioMeter {
 private final class MusicAudioLevels {
   private let lock = NSLock()
   private var levels: MusicWaveLevels?
+  private var smoothedLevels: MusicWaveLevels?
   private var updatedAt: UInt64 = 0
 
-  func read() -> MusicWaveLevels? {
+  func read(smoothed: Bool = false) -> MusicWaveLevels? {
     lock.withLock {
       let age = DispatchTime.now().uptimeNanoseconds - updatedAt
-      return age < 250_000_000 ? levels : nil
+      guard age < 250_000_000 else { return nil }
+      return smoothed ? smoothedLevels : levels
     }
   }
 
-  func update(_ next: MusicWaveLevels) {
+  func update(_ next: MusicWaveLevels, duration: TimeInterval) {
     // Never wait for the UI while Core Audio is delivering a buffer.
     guard lock.try() else { return }
     defer { lock.unlock() }
@@ -96,14 +99,31 @@ private final class MusicAudioLevels {
       bass: max(next.bass, previous.bass * 0.76),
       midrange: max(next.midrange, previous.midrange * 0.70),
       treble: max(next.treble, previous.treble * 0.65))
+    let current = smoothedLevels ?? next
+    let attack = 1 - exp(-duration / 0.018)
+    let release = 1 - exp(-duration / 0.055)
+    func smooth(_ value: Double, toward target: Double) -> Double {
+      value + (target - value) * (target > value ? attack : release)
+    }
+    smoothedLevels = MusicWaveLevels(
+      level: smooth(current.level, toward: next.level),
+      bass: smooth(current.bass, toward: next.bass),
+      midrange: smooth(current.midrange, toward: next.midrange),
+      treble: smooth(current.treble, toward: next.treble))
     updatedAt = DispatchTime.now().uptimeNanoseconds
   }
 
-  func clear() { lock.withLock { levels = nil } }
+  func clear() {
+    lock.withLock {
+      levels = nil
+      smoothedLevels = nil
+    }
+  }
 }
 
 private final class MusicBufferAnalyzer {
   private let levels: MusicAudioLevels
+  private let sampleRate: Double
   private let bassCoefficient: Float
   private let midCoefficient: Float
   private var bass: Float = 0
@@ -111,6 +131,7 @@ private final class MusicBufferAnalyzer {
 
   init(sampleRate: Double, levels: MusicAudioLevels) {
     self.levels = levels
+    self.sampleRate = sampleRate
     bassCoefficient = Float(1 - exp(-2 * .pi * 180 / sampleRate))
     midCoefficient = Float(1 - exp(-2 * .pi * 2_000 / sampleRate))
   }
@@ -144,6 +165,6 @@ private final class MusicBufferAnalyzer {
       level: intensity(power, gain: 4),
       bass: intensity(bassPower, gain: 6),
       midrange: intensity(midrangePower, gain: 8),
-      treble: intensity(treblePower, gain: 14)))
+      treble: intensity(treblePower, gain: 14)), duration: Double(count) / sampleRate)
   }
 }

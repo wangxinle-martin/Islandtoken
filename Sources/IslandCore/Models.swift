@@ -154,6 +154,7 @@ public enum IslandSideVisibility: String, CaseIterable, Codable, Identifiable, S
 }
 public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, Sendable {
   case none = "关闭"
+  case random = "随机"
   case digitFlip = "数字翻页"
   case meteor = "流星划过"
   case glow = "发光闪烁"
@@ -162,7 +163,7 @@ public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, 
   case pixels = "像素汇聚"
   case waves = "能量波纹"
   case rain = "数据雨"
-  case random = "随机"
+  case bloom = "花开"
   public init(from decoder: Decoder) throws {
     let container = try decoder.singleValueContainer()
     let value = try container.decode(String.self)
@@ -180,16 +181,18 @@ public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, 
 }
 public enum MusicWaveStyle: String, CaseIterable, Codable, Identifiable, Sendable {
   case off = "关闭"
+  case random = "随机"
   case bars = "动画1"
   case shortLines = "动画2"
   case bouncingNotes = "动画3"
-  case random = "随机"
+  case polyline = "动画4"
   public var id: String { rawValue }
   public var displayName: String {
     switch self {
     case .bars: "条形音频"
     case .shortLines: "短线音频"
     case .bouncingNotes: "音符跳动"
+    case .polyline: "折线音频"
     case .off, .random: rawValue
     }
   }
@@ -312,6 +315,59 @@ public enum RefreshLowPowerMode: String, Codable, CaseIterable, Sendable {
   case off, on, automatic
 }
 
+public enum NotificationTiming: String, Codable, CaseIterable, Sendable {
+  case always, unfocused
+}
+
+public struct QuotaNotificationThresholds: Codable, Equatable, Sendable {
+  public var enabled = true
+  public var warning: Double = 20
+  public var critical: Double = 5
+
+  public init(enabled: Bool = true, warning: Double = 20, critical: Double = 5) {
+    self.enabled = enabled
+    self.warning = warning
+    self.critical = critical
+  }
+
+  public func level(remaining: Double) -> Int {
+    guard enabled else { return 0 }
+    return remaining <= min(critical, warning) ? 2 : remaining <= warning ? 1 : 0
+  }
+
+  mutating func normalize() {
+    warning = min(100, max(0, warning.isFinite ? warning : 20))
+    critical = min(warning, max(0, critical.isFinite ? critical : 5))
+  }
+}
+
+public enum ResetCelebration: String, CaseIterable, Codable, Identifiable, Sendable {
+  case off = "关闭"
+  case session = "会话"
+  case weekly = "每周"
+  case both = "两者"
+
+  public var id: String { rawValue }
+}
+
+public enum CodexReminderStage: Int, Codable, Sendable {
+  case day = 1
+  case hour
+
+  public init?(deadline: Date, now: Date) {
+    let remaining = deadline.timeIntervalSince(now)
+    guard remaining > 0, remaining <= 86_400 else { return nil }
+    self = remaining <= 3_600 ? .hour : .day
+  }
+}
+
+public enum PopupAnimationStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+  case off = "关闭"
+  case pop = "弹出"
+
+  public var id: String { rawValue }
+}
+
 public enum RefreshCadence: Int, CaseIterable, Sendable {
   case manual = -1
   case adaptive = -2
@@ -350,6 +406,7 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var showMenuBarIcon = true
   public var showIsland = true
   public var openDashboardOnLaunch = true
+  public var debugMenuEnabled = false
   public var islandSideVisibility: IslandSideVisibility = .both
   private var islandLayout: IslandProviderLayout?
   public var refreshMinutes = 5
@@ -364,22 +421,40 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var criticalPercent: Double = 5
   public var cliPath = ""
   public var notifications = false
+  public var notificationTiming: NotificationTiming = .always
+  public var notifyLowQuota = true
+  public var notifyQuotaReset = false
+  public var notifyUpcomingCodexReset = false
+  public var notifyCodexResetCreditExpiry = false
+  public var notificationSound = false
+  public var notifyLoginExpiry = false
+  public var notifySessionDepletion = false
+  public var notifyPace = false
+  public var notificationScreenText = false
+  public var sessionNotificationThresholds = QuotaNotificationThresholds()
+  public var weeklyNotificationThresholds = QuotaNotificationThresholds()
   public var celebrateReset = true
+  public var resetCelebration: ResetCelebration = .both
   public var absoluteResetTime = true
   public var refreshDigitFlip = true
   public var refreshMeteor = true
   public var refreshAnimation: RefreshAnimationStyle = .random
+  public var popupAnimation: PopupAnimationStyle = .pop
   public var musicWaveStyle: MusicWaveStyle = .off
   public var providerColors: [String: String] = [:]
   private var popupCardOverrides: [String: Bool] = [:]
   public init() {}
   private enum CodingKeys: String, CodingKey {
     case left, right, enabled, remaining, alwaysShow, hoverExpand, clickExpand, showMenuBarIcon,
-      showIsland, openDashboardOnLaunch, islandSideVisibility, islandLayout
+      showIsland, openDashboardOnLaunch, islandSideVisibility, islandLayout, debugMenuEnabled
     case refreshMinutes, sideWidth, screenID, verticalOffset, horizontalOffset, alerts, warningPercent,
       criticalPercent, cliPath, notifications, celebrateReset, absoluteResetTime,
       refreshDigitFlip, refreshMeteor, refreshAnimation, providerColors,
       musicWaveStyle, popupCardOverrides, refreshOnOpen, lowPowerMode
+    case notificationTiming, notifyLowQuota, notifyQuotaReset, notificationSound, popupAnimation
+    case notifyUpcomingCodexReset, notifyCodexResetCreditExpiry
+    case notifyLoginExpiry, notifySessionDepletion, notifyPace, notificationScreenText,
+      sessionNotificationThresholds, weeklyNotificationThresholds, resetCelebration
   }
   public init(from decoder: Decoder) throws {
     self.init()
@@ -392,6 +467,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     hoverExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverExpand) ?? hoverExpand
     clickExpand = try c.decodeIfPresent(Bool.self, forKey: .clickExpand) ?? clickExpand
     showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? showMenuBarIcon
+    debugMenuEnabled = try c.decodeIfPresent(Bool.self, forKey: .debugMenuEnabled) ?? debugMenuEnabled
     showIsland = try c.decodeIfPresent(Bool.self, forKey: .showIsland) ?? showIsland
     openDashboardOnLaunch =
       try c.decodeIfPresent(Bool.self, forKey: .openDashboardOnLaunch) ?? openDashboardOnLaunch
@@ -412,7 +488,29 @@ public struct Preferences: Codable, Equatable, Sendable {
       try c.decodeIfPresent(Double.self, forKey: .criticalPercent) ?? criticalPercent
     cliPath = try c.decodeIfPresent(String.self, forKey: .cliPath) ?? cliPath
     notifications = try c.decodeIfPresent(Bool.self, forKey: .notifications) ?? notifications
+    notificationTiming = (try? c.decodeIfPresent(NotificationTiming.self, forKey: .notificationTiming))
+      ?? notificationTiming
+    notifyLowQuota = try c.decodeIfPresent(Bool.self, forKey: .notifyLowQuota) ?? alerts
+    notifyQuotaReset = try c.decodeIfPresent(Bool.self, forKey: .notifyQuotaReset) ?? notifyQuotaReset
+    notifyUpcomingCodexReset = try c.decodeIfPresent(Bool.self, forKey: .notifyUpcomingCodexReset)
+      ?? notifyUpcomingCodexReset
+    notifyCodexResetCreditExpiry = try c.decodeIfPresent(Bool.self, forKey: .notifyCodexResetCreditExpiry)
+      ?? notifyCodexResetCreditExpiry
+    notificationSound = try c.decodeIfPresent(Bool.self, forKey: .notificationSound) ?? notificationSound
+    notifyLoginExpiry = try c.decodeIfPresent(Bool.self, forKey: .notifyLoginExpiry) ?? notifyLoginExpiry
+    notifySessionDepletion = try c.decodeIfPresent(Bool.self, forKey: .notifySessionDepletion) ?? notifySessionDepletion
+    notifyPace = try c.decodeIfPresent(Bool.self, forKey: .notifyPace) ?? notifyPace
+    notificationScreenText = try c.decodeIfPresent(Bool.self, forKey: .notificationScreenText) ?? notificationScreenText
+    let legacyThresholds = QuotaNotificationThresholds(warning: warningPercent, critical: criticalPercent)
+    sessionNotificationThresholds = try c.decodeIfPresent(QuotaNotificationThresholds.self, forKey: .sessionNotificationThresholds)
+      ?? legacyThresholds
+    weeklyNotificationThresholds = try c.decodeIfPresent(QuotaNotificationThresholds.self, forKey: .weeklyNotificationThresholds)
+      ?? legacyThresholds
+    popupAnimation = (try? c.decodeIfPresent(PopupAnimationStyle.self, forKey: .popupAnimation))
+      ?? popupAnimation
     celebrateReset = try c.decodeIfPresent(Bool.self, forKey: .celebrateReset) ?? celebrateReset
+    resetCelebration = (try? c.decodeIfPresent(ResetCelebration.self, forKey: .resetCelebration))
+      ?? (celebrateReset ? .both : .off)
     absoluteResetTime =
       try c.decodeIfPresent(Bool.self, forKey: .absoluteResetTime) ?? absoluteResetTime
     refreshDigitFlip =
@@ -433,6 +531,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         musicWaveStyle = .shortLines
       case "音符跳动":
         musicWaveStyle = .bouncingNotes
+      case "折线音频":
+        musicWaveStyle = .polyline
       default:
         musicWaveStyle = MusicWaveStyle(rawValue: style) ?? .off
       }
@@ -570,6 +670,8 @@ public struct Preferences: Codable, Equatable, Sendable {
     verticalOffset = min(80, max(0, verticalOffset.isFinite ? verticalOffset : 0))
     horizontalOffset = min(1000, max(-1000, horizontalOffset.isFinite ? horizontalOffset : 0))
     warningPercent = min(50, max(5, warningPercent.isFinite ? warningPercent : 20))
+    sessionNotificationThresholds.normalize()
+    weeklyNotificationThresholds.normalize()
     criticalPercent = min(50, max(1, criticalPercent.isFinite ? criticalPercent : 5))
     // The island can only display providers that have been explicitly enabled.
     // Preserve legacy side selections by enabling them during migration.
@@ -630,6 +732,11 @@ public struct ResetCreditSummary: Codable, Sendable {
   public let available: Int
   public let nextExpiresAt: Date?
 }
+public struct ProviderPrepaidBalance: Codable, Sendable {
+  public let amount: Double
+  public let currencyCode: String
+}
+
 public struct UsageReading: Codable, Sendable {
   public var provider: Provider
   public var windows: [QuotaWindow]
@@ -638,6 +745,7 @@ public struct UsageReading: Codable, Sendable {
   public var plan: String?
   public var accountEmail: String?
   public var credits: Double?
+  public var prepaidBalance: ProviderPrepaidBalance?
   public var error: String?
   public var resetCredits: [ResetCredit]?
   public var resetCreditSummary: ResetCreditSummary?

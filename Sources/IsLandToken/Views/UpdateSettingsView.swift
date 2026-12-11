@@ -5,46 +5,53 @@ struct UpdateSettingsView: View {
   @AppStorage("checkUpdatesOnLaunch") private var automatic = true
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   var body: some View {
-    Surface {
-      VStack(alignment: .leading, spacing: 12) {
-        Text(T("版本与更新")).font(.headline)
-        Text(T("当前版本 %@", AppUpdater.displayVersion))
-        Toggle(T("启动时检查更新"), isOn: $automatic)
-        Text(T("运行期间每 5 分钟自动检查更新；发现新版本时提示。"))
-          .font(.caption).foregroundStyle(.secondary)
-        HStack {
-          Button(T(updater.checking ? "检查中…" : "检查更新")) { Task { await updater.check() } }
-            .disabled(updater.checking)
-          Text(UserFacingText.value(updater.message)).font(.caption).foregroundStyle(.secondary)
-        }
-        if let release = updater.available {
-          if let notes = release.body, !notes.isEmpty {
-            Text(UserFacingText.releaseNotes(notes)).font(.caption).textSelection(.enabled)
-          }
-          HStack {
-            Link(T("查看发布说明"), destination: release.html_url)
-            if updater.installing {
-              Button(T(updater.cancellingInstallation ? "正在取消…" : "取消更新")) {
-                updater.cancelInstallation()
-              }
-              .disabled(!updater.canCancelInstallation)
-            } else {
-              Button(T("下载并安装")) {
-                updater.startDownloadAndInstall(release)
-              }
-              .disabled(release.package == nil || release.checksum == nil)
-            }
-          }
-          if updater.installing {
-            UpdateInstallationProgressView(updater: updater)
-          } else if let installMessage = updater.installMessage {
-            Text(UserFacingText.value(installMessage)).font(.caption)
-              .foregroundStyle(updater.installMessageIsFailure ? .red : .secondary)
-          }
-          Text(T("下载阶段可取消；进入校验后会自动替换当前应用并重启，已有设置保持不变。"))
+    SettingsSection(title: T("版本与更新")) {
+      Text(T("当前版本 %@", AppUpdater.displayVersion))
+      Divider()
+      Toggle(isOn: $automatic) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(T("启动时检查更新"))
+          Text(T("运行期间每 5 分钟自动检查更新；发现新版本时提示。"))
             .font(.caption).foregroundStyle(.secondary)
         }
-      }.frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Divider()
+      HStack {
+        Button(T(updater.checking ? "检查中…" : "检查更新")) { Task { await updater.check() } }
+          .settingsPointingHand()
+          .disabled(updater.checking)
+        Text(UserFacingText.value(updater.message)).font(.caption).foregroundStyle(.secondary)
+      }
+      if let release = updater.available {
+        if let notes = release.body, !notes.isEmpty {
+          Text(UserFacingText.releaseNotes(notes)).font(.caption).textSelection(.enabled)
+        }
+        HStack {
+          Link(T("查看发布说明"), destination: release.html_url)
+            .settingsPointingHand()
+          if updater.installing {
+            Button(T(updater.cancellingInstallation ? "正在取消…" : "取消更新")) {
+              updater.cancelInstallation()
+            }
+            .settingsPointingHand()
+            .disabled(!updater.canCancelInstallation)
+          } else {
+            Button(T("下载并安装")) {
+              updater.startDownloadAndInstall(release)
+            }
+            .settingsPointingHand()
+            .disabled(release.package == nil || release.checksum == nil)
+          }
+        }
+        if updater.installing {
+          UpdateInstallationProgressView(updater: updater)
+        } else if let installMessage = updater.installMessage {
+          Text(UserFacingText.value(installMessage)).font(.caption)
+            .foregroundStyle(updater.installMessageIsFailure ? .red : .secondary)
+        }
+        Text(T("下载阶段可取消；进入校验后会自动替换当前应用并重启，已有设置保持不变。"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
     }
     .id(interfaceLanguage)
   }

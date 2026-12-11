@@ -2,8 +2,12 @@ import IslandCore
 import ServiceManagement
 import SwiftUI
 
+private let settingsTileColumns = Array(
+  repeating: GridItem(.flexible(minimum: 105), spacing: 6), count: 5)
+
 struct IslandSettingsView: View {
   @ObservedObject var store: AppStore
+
   var body: some View {
     LazyVStack(spacing: 22) {
       IslandLayoutSettings(store: store)
@@ -12,28 +16,25 @@ struct IslandSettingsView: View {
         Text(T("最小状态按所选样式显示圆环、进度条、分段、数字或趋势；鼠标移入时显示数值、百分号及已启用的图标和名称。开启系统减少动态效果时不播放弹动。")).font(
           .caption
         ).foregroundStyle(.secondary)
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("显示器")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-            TileChoice(selection: $store.preferences.screenID, value: "auto") {
-              Text(T("自动 · 优先刘海屏"))
+        Divider()
+        SettingsOptionGroup(title: T("显示器")) {
+          TileChoice(selection: $store.preferences.screenID, value: "auto") {
+            Text(T("自动 · 优先刘海屏"))
+          }
+          ForEach(NSScreen.screens, id: \.displayID) { screen in
+            TileChoice(selection: $store.preferences.screenID, value: String(screen.displayID)) {
+              Text(screen.localizedName)
             }
-            ForEach(NSScreen.screens, id: \.displayID) { screen in
-              TileChoice(selection: $store.preferences.screenID, value: String(screen.displayID)) {
-                Text(screen.localizedName)
-              }
-            }
-            if store.preferences.screenID != "auto"
-              && !NSScreen.screens.contains(where: {
-                String($0.displayID) == store.preferences.screenID
-              })
-            {
-              TileChoice(
-                selection: $store.preferences.screenID, value: store.preferences.screenID
-              ) { Text(T("已断开 · 自动回退")) }
+          }
+          if store.preferences.screenID != "auto"
+            && !NSScreen.screens.contains(where: { String($0.displayID) == store.preferences.screenID })
+          {
+            TileChoice(selection: $store.preferences.screenID, value: store.preferences.screenID) {
+              Text(T("已断开 · 自动回退"))
             }
           }
         }
+        Divider()
         SettingsRulerControl(title: "顶部偏移", value: $store.preferences.verticalOffset, range: 0...80)
         SettingsRulerControl(title: "水平偏移", value: $store.preferences.horizontalOffset, range: -1000...1000)
         Text(T("水平偏移负值向左、正值向右，靠近屏幕边缘时自动限位。"))
@@ -42,61 +43,56 @@ struct IslandSettingsView: View {
           .secondary)
       }
       SettingsSection(title: T("点击与悬停")) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("详情显示方式")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-            ForEach(DetailInteraction.allCases) { option in
-              TileChoice(selection: $store.preferences.detailInteraction, value: option) {
-                Text(T(option.title))
-              }
+        SettingsOptionGroup(title: T("详情显示方式")) {
+          ForEach(DetailInteraction.allCases) { option in
+            TileChoice(selection: $store.preferences.detailInteraction, value: option) {
+              Text(T(option.title))
             }
           }
         }
         Text(T("详情显示方式三选一。选择不显示详情时仍可悬停查看图标和百分号。菜单栏入口可在通用设置中配置。")).font(.caption).foregroundStyle(
           .secondary)
-      }
-      SettingsSection(title: T("额度与重置时间")) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("额度显示方式")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-            TileChoice(selection: $store.preferences.remaining, value: false) {
-              Text(T("使用额度"))
-            }
-            TileChoice(selection: $store.preferences.remaining, value: true) {
-              Text(T("剩余额度"))
+        Divider()
+        SettingsOptionGroup(title: T("弹窗动画")) {
+          ForEach(PopupAnimationStyle.allCases) { style in
+            TileChoice(selection: $store.preferences.popupAnimation, value: style) {
+              Text(T(style.rawValue))
             }
           }
         }
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("重置时间显示方式")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-            TileChoice(selection: $store.preferences.absoluteResetTime, value: false) {
-              Text(T("倒计时"))
-            }
-            TileChoice(selection: $store.preferences.absoluteResetTime, value: true) {
-              Text(T("日期与时间"))
-            }
+        .disabled(store.preferences.detailInteraction == .none)
+      }
+      SettingsSection(title: T("额度与重置时间")) {
+        SettingsOptionGroup(title: T("额度显示方式")) {
+          TileChoice(selection: $store.preferences.remaining, value: false) {
+            Text(T("使用额度"))
+          }
+          TileChoice(selection: $store.preferences.remaining, value: true) {
+            Text(T("剩余额度"))
+          }
+        }
+        Divider()
+        SettingsOptionGroup(title: T("重置时间显示方式")) {
+          TileChoice(selection: $store.preferences.absoluteResetTime, value: false) {
+            Text(T("倒计时"))
+          }
+          TileChoice(selection: $store.preferences.absoluteResetTime, value: true) {
+            Text(T("日期与时间"))
           }
         }
         Text(T("完整时间按 Mac 当前时区显示，例如 重置于 09月09日 18:30。未提供重置时间的平台仍显示原提示。")).font(.caption)
           .foregroundStyle(.secondary)
       }
       SettingsSection(title: T("刷新动画")) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("刷新动画")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(minimum: 105), spacing: 6), count: 5),
-            spacing: 6
-          ) {
-            ForEach(RefreshAnimationStyle.allCases) { style in
-              refreshAnimationChoice(style)
-            }
+        LazyVGrid(columns: settingsTileColumns, spacing: 6) {
+          ForEach(RefreshAnimationStyle.allCases) { style in
+            refreshAnimationChoice(style)
           }
         }
         Text(T("刷新时只能启用一种动画；发光闪烁只作用于灵动岛下方和两侧边框。")).font(.caption).foregroundStyle(.secondary)
       }
       SettingsSection(title: T("音乐旋律动画")) {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
+        LazyVGrid(columns: settingsTileColumns, spacing: 6) {
           ForEach(MusicWaveStyle.allCases) { style in
             TileChoice(selection: $store.preferences.musicWaveStyle, value: style) {
               Text(T(style.displayName))
@@ -195,6 +191,7 @@ private struct IslandLayoutZone: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .settingsPointingHand()
                 .background {
                   IslandProviderLayoutRegion(role: .source(provider, click: {
                     store.preferences.placeIslandProvider(provider, on: nil)
@@ -335,8 +332,6 @@ struct IslandProviderChip: View {
   }
 }
 
-private let providerOptionColumns = [GridItem(.adaptive(minimum: 105), spacing: 6)]
-
 private struct ProviderIslandDisplaySettings: View {
   @ObservedObject var store: AppStore
   let provider: Provider
@@ -345,46 +340,37 @@ private struct ProviderIslandDisplaySettings: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      VStack(alignment: .leading, spacing: 8) {
-        Text(T("额度 / 模型")).font(.caption).foregroundStyle(.secondary)
-        LazyVGrid(columns: providerOptionColumns, spacing: 6) {
-          ForEach(quotaOptions) { option in
-            MultiTileChoice(
-              selected: side.wrappedValue.windowIDs.contains(option.id),
-              disabled: side.wrappedValue.windowIDs.count == 1 && side.wrappedValue.windowIDs.contains(option.id),
-              tint: store.preferences.providerColor(provider)
-            ) {
-              if side.wrappedValue.windowIDs.contains(option.id) {
-                side.wrappedValue.windowIDs.removeAll { $0 == option.id }
-              } else {
-                side.wrappedValue.windowIDs.append(option.id)
-              }
-            } content: {
-              Text(T(option.title))
-            }
+      SettingsOptionGroup(title: T("额度 / 模型")) {
+        ForEach(quotaOptions) { option in
+          let selection = side.wrappedValue.windowIDs
+          SettingsChoiceTile(selected: selection.contains(option.id)) {
+            let current = side.wrappedValue.windowIDs
+            side.wrappedValue.windowIDs = current.contains(option.id)
+              ? current.filter { $0 != option.id } : current + [option.id]
+          } content: {
+            Text(UserFacingText.quotaTitle(option.title))
           }
+          .disabled(selection == [option.id])
         }
       }
-      Text(T("显示样式")).font(.caption).foregroundStyle(.secondary)
-      LazyVGrid(columns: providerOptionColumns, spacing: 6) {
+      SettingsOptionGroup(title: T("显示样式")) {
         ForEach(ChartStyle.allCases) { style in
-          MultiTileChoice(
-            selected: side.wrappedValue.styles.contains(style),
-            disabled: side.wrappedValue.styles == [style],
-            tint: store.preferences.providerColor(provider)
-          ) {
-            let selection = side.wrappedValue.styles
-            side.wrappedValue.styles = selection.contains(style)
-              ? selection.filter { $0 != style } : selection + [style]
+          let selection = side.wrappedValue.styles
+          SettingsChoiceTile(selected: selection.contains(style)) {
+            let current = side.wrappedValue.styles
+            side.wrappedValue.styles = current.contains(style)
+              ? current.filter { $0 != style } : current + [style]
           } content: {
             Text(T(style.title))
           }
+          .disabled(selection == [style])
         }
       }
       Text(T("额度和样式均可多选，各至少保留一项。每项额度按勾选顺序显示所选样式。"))
-        .font(.system(size: 9)).foregroundStyle(.secondary)
-    }.font(.system(size: 11))
+        .font(.caption).foregroundStyle(.secondary)
+    }
   }
+
   private var quotaOptions: [QuotaWindow] {
     var options = store.readings[provider]?.windows ?? []
     if options.isEmpty {
@@ -425,16 +411,42 @@ struct ProviderDetailView: View {
           ForEach(reading.windows) { window in
             usageRow(window)
           }
-          if let credits = reading.credits {
-            Text(T("可用积分 %@", credits.formatted()))
-          }
-        } else {
+        } else if reading?.prepaidBalance == nil && reading?.credits == nil {
           Text(T(store.refreshing ? "正在读取平台额度…" : "暂无额度数据"))
             .foregroundStyle(.secondary)
+        }
+        if provider == .codex {
+          TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            if let credits = CodexResetCreditsPresentation(reading: reading, now: timeline.date) {
+              CodexResetCreditsContent(presentation: credits)
+            }
+          }
+        }
+        if let credits = reading?.credits {
+          if provider == .codex {
+            CodexCreditBalanceContent(balance: credits, tint: store.preferences.providerColor(provider))
+          } else {
+            Text(T("可用积分 %@", credits.formatted()))
+          }
+        }
+        if let balance = reading?.prepaidBalance {
+          LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
         }
       }
 
       SettingsSection(title: T("连接")) {
+        if store.authorizingBrowserProvider == provider {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(T("正在请求浏览器授权并刷新。若 macOS 显示钥匙串提示，请允许访问。"))
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        } else if provider == .qoder, store.refreshing,
+          reading?.error == UsageParser.browserCookieKeychainError
+        {
+          Text(T("正在刷新额度，刷新结束后可重试授权。"))
+            .font(.caption).foregroundStyle(.secondary)
+        }
         if let error = reading?.error {
           connectionError(error)
         }
@@ -442,26 +454,18 @@ struct ProviderDetailView: View {
       }
 
       SettingsSection(title: T("灵动岛")) {
-        LazyVGrid(columns: providerOptionColumns, spacing: 6) {
-          MultiTileChoice(selected: side.wrappedValue.showIcon) {
-            side.wrappedValue.showIcon.toggle()
-          } content: {
-            Text(T("显示平台图标"))
-          }
-          MultiTileChoice(selected: side.wrappedValue.showName) {
-            side.wrappedValue.showName.toggle()
-          } content: {
-            Text(T("显示平台名称"))
-          }
-          let popupVisible = store.preferences.showsPopupCard(for: provider)
-          MultiTileChoice(selected: popupVisible) {
-            store.preferences.setShowsPopupCard(!popupVisible, for: provider)
-          } content: {
-            Text(T("弹窗中显示卡片"))
-          }
+        VStack(alignment: .leading, spacing: 8) {
+          Toggle(T("显示平台图标"), isOn: side.showIcon)
+          Toggle(T("显示平台名称"), isOn: side.showName)
+          Toggle(T("弹窗中显示卡片"), isOn: Binding(
+            get: { store.preferences.showsPopupCard(for: provider) },
+            set: { store.preferences.setShowsPopupCard($0, for: provider) }))
         }
-        LabeledContent(T("强调色")) {
+        HStack(spacing: 12) {
+          Text(T("强调色"))
+          Spacer(minLength: 0)
           ProviderColorControl(store: store, provider: provider)
+            .fixedSize(horizontal: true, vertical: false)
         }
         if enabled.wrappedValue {
           ProviderIslandDisplaySettings(store: store, provider: provider, side: side)
@@ -483,10 +487,12 @@ struct ProviderDetailView: View {
       Button(T("立即刷新")) {
         Task { await store.refreshProvider(provider) }
       }
+      .settingsPointingHand()
       .disabled(store.refreshing || store.demoMode)
       Toggle(T("启用"), isOn: enabled)
         .toggleStyle(.switch)
         .controlSize(.small)
+        .settingsPointingHand()
     }
   }
 
@@ -514,12 +520,16 @@ struct ProviderDetailView: View {
 
   @ViewBuilder
   private func connectionError(_ error: String) -> some View {
-    if provider == .qoder, error == UsageParser.browserCookieKeychainError {
-      Text(T("需要授权才能使用浏览器登录状态采集 Qoder 额度。点击下方按钮后，请在 macOS 提示中授权。"))
+    if provider == .qoder,
+      error == UsageParser.browserCookieKeychainError || error == UsageService.browserAuthorizationFailed
+    {
+      Text(T(error == UsageParser.browserCookieKeychainError
+        ? "Qoder 需要浏览器授权。若 macOS 显示钥匙串提示，请允许访问。" : error))
         .font(.caption).foregroundStyle(.orange)
       Button(T("授权并刷新 Qoder")) {
         Task { await store.refreshProvider(provider, authorizeBrowserCookies: true) }
       }
+      .settingsPointingHand()
       .disabled(store.refreshing || store.demoMode)
     } else {
       Text(UserFacingText.value(error)).font(.caption).foregroundStyle(.orange)
@@ -575,6 +585,7 @@ private struct ProviderColorControl: View {
       )
       .labelsHidden()
       .frame(width: 42)
+      .settingsPointingHand()
       .help(T("设置提供商强调色"))
     }
     .onAppear { draft = store.preferences.colorHex(for: provider) }
@@ -616,62 +627,38 @@ struct GeneralSettingsView: View {
   @State private var loginMessageKey: String?
   var body: some View {
     VStack(spacing: 20) {
-      Surface {
-        VStack(alignment: .leading, spacing: 18) {
-          Text(T("界面语言")).font(.headline)
-          LazyVGrid(columns: generalOptionColumns, spacing: 6) {
-            ForEach(InterfaceLanguage.allCases) { language in
-              TileChoice(selection: $interfaceLanguage, value: language.rawValue) {
-                Text(language.title)
-              }
+      SettingsSection(title: T("界面语言")) {
+        LazyVGrid(columns: settingsTileColumns, spacing: 6) {
+          ForEach(InterfaceLanguage.allCases) { language in
+            TileChoice(selection: $interfaceLanguage, value: language.rawValue) {
+              Text(language.title)
             }
           }
         }
       }
-      Surface {
-        VStack(alignment: .leading, spacing: 18) {
-          Text(T("启动与入口")).font(.headline)
-          Toggle(T("登录时启动"), isOn: Binding(get: { loginEnabled }, set: setLogin)).disabled(
-            !loginStatusLoaded)
-          Toggle(T("启动时打开设置"), isOn: $store.preferences.openDashboardOnLaunch)
-          Toggle(T("在菜单栏显示图标"), isOn: $store.preferences.showMenuBarIcon)
-            .disabled(!store.preferences.isIslandVisible)
-          if let loginMessageKey {
-            Text(T(loginMessageKey)).font(.caption).foregroundStyle(.orange)
-          }
-
+      SettingsSection(title: T("启动与入口")) {
+        Toggle(T("登录时启动"), isOn: Binding(get: { loginEnabled }, set: setLogin))
+          .disabled(!loginStatusLoaded)
+        if let loginMessageKey {
+          Text(T(loginMessageKey)).font(.caption).foregroundStyle(.orange)
         }
+        Divider()
+        Toggle(T("启动时打开设置"), isOn: $store.preferences.openDashboardOnLaunch)
+        Divider()
+        Toggle(T("在菜单栏显示图标"), isOn: $store.preferences.showMenuBarIcon)
+          .disabled(!store.preferences.isIslandVisible)
       }
       RefreshSettingsView(store: store)
-      Surface {
-        VStack(alignment: .leading, spacing: 18) {
-          Text(T("额度提醒与通知")).font(.headline)
-          Toggle(T("低额度时改变显示样式的颜色"), isOn: $store.preferences.alerts)
-          SettingsRulerControl(
-            title: "橙色提醒", value: $store.preferences.warningPercent, range: 5...50,
-            resetValue: 20, percentage: true)
-          SettingsRulerControl(
-            title: "红色提醒", value: $store.preferences.criticalPercent,
-            range: 1...50, resetValue: 5, percentage: true)
-          Toggle(
-            T("系统通知"),
-            isOn: Binding(
-              get: { store.preferences.notifications },
-              set: { value in
-                if value {
-                  store.requestNotifications()
-                } else {
-                  store.preferences.notifications = false
-                }
-              }))
-          HStack {
-            Toggle(T("额度重置时播放全屏彩带"), isOn: $store.preferences.celebrateReset)
-            Spacer()
-            Button(T("预览全屏彩带")) { AppDelegate.shared?.showConfetti() }
-              .buttonStyle(.bordered)
-          }
-          Text(T("通知仅在进入更高告警级别时触发。过期值和演示数据不触发通知。")).font(.caption).foregroundStyle(.secondary)
-        }
+      SettingsSection(title: T("额度提醒")) {
+        Toggle(T("低额度时改变显示样式的颜色"), isOn: $store.preferences.alerts)
+        Divider()
+        SettingsRulerControl(
+          title: "橙色提醒", value: $store.preferences.warningPercent, range: 5...50,
+          resetValue: 20, percentage: true)
+        SettingsRulerControl(
+          title: "红色提醒", value: $store.preferences.criticalPercent,
+          range: 1...50, resetValue: 5, percentage: true)
+
       }
     }.font(.system(size: 12))
       .task {
@@ -701,40 +688,143 @@ struct GeneralSettingsView: View {
   }
 }
 
-private let generalOptionColumns = [GridItem(.adaptive(minimum: 105), spacing: 6)]
+struct NotificationSettingsView: View {
+  @ObservedObject var store: AppStore
+
+  var body: some View {
+    VStack(spacing: 22) {
+      SettingsSection(title: T("提醒")) {
+        Toggle(T("系统通知"), isOn: Binding(
+          get: { store.preferences.notifications },
+          set: { enabled in
+            if enabled {
+              Task { await store.requestNotifications() }
+            } else {
+              store.preferences.notifications = false
+            }
+          }))
+          .disabled(store.requestingNotificationPermission)
+        Divider()
+        VStack(alignment: .leading, spacing: 11) {
+          SettingsOptionGroup(title: T("通知时机")) {
+            TileChoice(selection: $store.preferences.notificationTiming, value: .always) {
+              Text(T("始终通知"))
+            }
+            TileChoice(selection: $store.preferences.notificationTiming, value: .unfocused) {
+              Text(T("仅在后台时通知"))
+            }
+          }
+          Divider()
+          notificationSwitch("登录凭据过期", detail: "提供商需要重新登录时，发送一次通知。",
+            isOn: $store.preferences.notifyLoginExpiry)
+          Divider()
+          notificationSwitch("配额耗尽与恢复", detail: "5 小时会话额度耗尽或恢复时提醒。",
+            isOn: $store.preferences.notifySessionDepletion)
+          Divider()
+          notificationSwitch("阈值预警", detail: "剩余额度进入更高告警级别时提醒。",
+            isOn: $store.preferences.notifyLowQuota)
+          Divider()
+          notificationSwitch("预测性节奏预警", detail: "Codex 或 Claude 的会话或每周额度可能在重置前耗尽时提醒。",
+            isOn: $store.preferences.notifyPace)
+          Divider()
+          notificationSwitch("额度重置通知", detail: "额度重置时通知对应的提供商和额度。",
+            isOn: $store.preferences.notifyQuotaReset)
+          Divider()
+          notificationSwitch("Codex 限额重置卡到期提醒", detail: "刷新时检查到期前 1 天和 1 小时两个提醒时段。",
+            isOn: $store.preferences.notifyCodexResetCreditExpiry)
+          Divider()
+          notificationSwitch("Codex 每周额度重置前提醒", detail: "周额度仍有剩余时，在重置前提醒。",
+            isOn: $store.preferences.notifyUpcomingCodexReset)
+          Divider()
+          thresholdSettings("会话", thresholds: $store.preferences.sessionNotificationThresholds)
+            .disabled(!store.preferences.notifyLowQuota)
+          thresholdSettings("每周", thresholds: $store.preferences.weeklyNotificationThresholds)
+            .disabled(!store.preferences.notifyLowQuota)
+          Divider()
+          Toggle(T("播放通知声音"), isOn: $store.preferences.notificationSound)
+        }
+        .disabled(!store.preferences.notifications)
+        Divider()
+        Toggle(T("显示屏幕文字提醒"), isOn: $store.preferences.notificationScreenText)
+          .disabled(!store.preferences.notifications)
+      }
+      SettingsSection(title: T("庆祝")) {
+        SettingsOptionGroup(title: T("重置时播放彩带")) {
+          ForEach(ResetCelebration.allCases) { scope in
+            TileChoice(selection: Binding(
+              get: { store.preferences.celebrateReset ? store.preferences.resetCelebration : .off },
+              set: {
+                store.preferences.celebrateReset = $0 != .off
+                store.preferences.resetCelebration = $0
+              }), value: scope) {
+              Text(T(scope.rawValue))
+            }
+          }
+        }
+        Button(T("预览全屏彩带")) { AppDelegate.shared?.showConfetti() }
+          .buttonStyle(.bordered)
+          .settingsPointingHand()
+      }
+    }
+  }
+
+  private func notificationSwitch(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
+    Toggle(isOn: isOn) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(T(title))
+        Text(T(detail)).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func thresholdSettings(_ title: String, thresholds: Binding<QuotaNotificationThresholds>) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Toggle(T(title), isOn: thresholds.enabled)
+      HStack(spacing: 8) {
+        Text(T("警告"))
+        TextField(T("警告"), value: thresholds.warning, format: .number)
+          .frame(width: 54)
+        Text("%")
+        Text(T("严重"))
+        TextField(T("严重"), value: thresholds.critical, format: .number)
+          .frame(width: 54)
+        Text("%")
+      }
+      .textFieldStyle(.roundedBorder)
+      .disabled(!thresholds.wrappedValue.enabled)
+    }
+  }
+}
 
 private struct RefreshSettingsView: View {
   @ObservedObject var store: AppStore
 
   var body: some View {
     SettingsSection(title: T("刷新间隔")) {
-      VStack(alignment: .leading, spacing: 10) {
-        LazyVGrid(
-          columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: RefreshCadence.allCases.count),
-          spacing: 6
-        ) {
-          ForEach(RefreshCadence.allCases, id: \.rawValue) { cadence in
-            TileChoice(selection: $store.preferences.refreshMinutes, value: cadence.rawValue) {
-              Text(cadenceTitle(cadence))
-            }
+      LazyVGrid(columns: settingsTileColumns, spacing: 6) {
+        ForEach(RefreshCadence.allCases, id: \.rawValue) { cadence in
+          TileChoice(selection: $store.preferences.refreshMinutes, value: cadence.rawValue) {
+            Text(cadenceTitle(cadence))
           }
-        }
-        Divider()
-        Toggle(T("打开菜单或灵动岛详情时刷新"), isOn: $store.preferences.refreshOnOpen)
-          .toggleStyle(.switch)
-          .disabled(store.preferences.refreshMinutes == RefreshCadence.manual.rawValue)
-        Divider()
-        VStack(alignment: .leading, spacing: 8) {
-          Text(T("低功耗模式")).font(.caption).foregroundStyle(.secondary)
-          LazyVGrid(columns: generalOptionColumns, spacing: 6) {
-            TileChoice(selection: $store.preferences.lowPowerMode, value: .off) { Text(T("关闭")) }
-            TileChoice(selection: $store.preferences.lowPowerMode, value: .on) { Text(T("开启")) }
-            TileChoice(selection: $store.preferences.lowPowerMode, value: .automatic) { Text(T("跟随系统")) }
-          }
-          Text(T("低功耗模式下每 30 分钟自动刷新一次，暂停打开时刷新和活动检测，仍可随时手动刷新。"))
-            .font(.caption).foregroundStyle(.secondary)
         }
       }
+      Divider()
+      Toggle(T("打开菜单或灵动岛详情时刷新"), isOn: $store.preferences.refreshOnOpen)
+        .disabled(store.preferences.refreshMinutes == RefreshCadence.manual.rawValue)
+      Divider()
+      SettingsOptionGroup(title: T("低功耗模式")) {
+        TileChoice(selection: $store.preferences.lowPowerMode, value: RefreshLowPowerMode.off) {
+          Text(T("关闭"))
+        }
+        TileChoice(selection: $store.preferences.lowPowerMode, value: RefreshLowPowerMode.on) {
+          Text(T("开启"))
+        }
+        TileChoice(selection: $store.preferences.lowPowerMode, value: RefreshLowPowerMode.automatic) {
+          Text(T("跟随系统"))
+        }
+      }
+      Text(T("低功耗模式下每 30 分钟自动刷新一次，暂停打开时刷新和活动检测，仍可随时手动刷新。"))
+        .font(.caption).foregroundStyle(.secondary)
     }
   }
 
@@ -748,7 +838,35 @@ private struct RefreshSettingsView: View {
   }
 }
 
+struct DebugSettingsView: View {
+  @ObservedObject var store: AppStore
+
+  var body: some View {
+    VStack(spacing: 22) {
+      SettingsSection(title: T("通知")) {
+        Button(T("预览屏幕文字提醒")) { AppDelegate.shared?.previewNotificationBanner() }
+          .buttonStyle(.bordered)
+          .settingsPointingHand()
+      }
+      SettingsSection(title: T("演示预览")) {
+        Toggle(T("使用演示数据预览样式"), isOn: Binding(
+          get: { store.demoMode }, set: { store.setDemo($0) }))
+        Divider()
+        SettingsOptionGroup(title: T("演示剩余额度")) {
+          ForEach(DemoPreset.allCases) { preset in
+            TileChoice(selection: Binding(
+              get: { store.demoPreset }, set: { store.setDemoPreset($0) }), value: preset) {
+              Text(T(preset.rawValue))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 struct AboutSettingsView: View {
+  @ObservedObject var store: AppStore
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
 
   var body: some View {
@@ -790,6 +908,14 @@ struct AboutSettingsView: View {
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
+      SettingsSection(title: T("调试")) {
+        Toggle(T("显示调试菜单"), isOn: Binding(
+          get: { store.preferences.debugMenuEnabled },
+          set: { enabled in
+            store.preferences.debugMenuEnabled = enabled
+            if !enabled, store.demoMode { store.setDemo(false) }
+          }))
+      }
     }
     .font(.system(size: 12))
   }
@@ -807,6 +933,7 @@ struct AboutSettingsView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .settingsPointingHand()
   }
 }
 
@@ -821,39 +948,90 @@ private enum CurrentReleaseNotes {
   }
 }
 
+struct SettingsSwitchStyle: ToggleStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 12) {
+      configuration.label
+        .accessibilityHidden(true)
+      Spacer(minLength: 0)
+      Toggle(isOn: configuration.$isOn) { configuration.label }
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .fixedSize()
+        .settingsPointingHand()
+    }
+  }
+}
+
+extension View {
+  func settingsPointingHand() -> some View {
+    modifier(SettingsPointingHand())
+  }
+}
+
+private struct SettingsPointingHand: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  @State private var hovering = false
+
+  func body(content: Content) -> some View {
+    if #available(macOS 15, *) {
+      content.pointerStyle(isEnabled ? .link : nil)
+    } else {
+      content
+        .onHover { inside in
+          hovering = inside
+          updateCursor()
+        }
+        .onChange(of: isEnabled) { _, _ in
+          if hovering { updateCursor() }
+        }
+        .onDisappear {
+          if hovering { restoreCursor() }
+        }
+    }
+  }
+
+  private func updateCursor() {
+    if hovering && isEnabled {
+      NSCursor.pointingHand.set()
+    } else {
+      restoreCursor()
+    }
+  }
+
+  private func restoreCursor() {
+    if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
+  }
+}
+
 struct TileChoice<Value: Hashable, Content: View>: View {
   @Binding var selection: Value
   let value: Value
   @ViewBuilder var content: () -> Content
   var body: some View {
-    Button {
+    SettingsChoiceTile(selected: selection == value) {
       selection = value
-    } label: {
-      content().choiceTileAppearance(selected: selection == value, tint: .accentColor)
-    }.buttonStyle(.plain)
-      .accessibilityAddTraits(selection == value ? .isSelected : [])
+    } content: {
+      content()
+    }
   }
 }
 
-struct MultiTileChoice<Content: View>: View {
+private struct SettingsChoiceTile<Content: View>: View {
   let selected: Bool
-  var disabled = false
-  var tint: Color = .accentColor
   let action: () -> Void
   @ViewBuilder var content: () -> Content
+
   var body: some View {
     Button(action: action) {
-      content().choiceTileAppearance(selected: selected, tint: tint)
+      content().choiceTileAppearance(selected: selected, tint: .accentColor)
     }
     .buttonStyle(.plain)
-    .disabled(disabled)
+    .settingsPointingHand()
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
-/// One visual treatment for every selectable setting tile. Behaviour may differ
-/// (single choice or multi-choice), but the hit area and
-/// surface remain identical throughout Settings.
 private extension View {
   func choiceTileAppearance(selected: Bool, tint: Color) -> some View {
     multilineTextAlignment(.center)
@@ -873,15 +1051,37 @@ private extension View {
 }
 
 /// Shared card structure keeps setting categories visually consistent.
-private struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View>: View {
   let title: String
   @ViewBuilder var content: () -> Content
   var body: some View {
-    Surface {
-      VStack(alignment: .leading, spacing: 18) {
-        Text(title).font(.headline)
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.headline)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.leading, 12)
+      VStack(alignment: .leading, spacing: 11) {
         content()
-      }.font(.system(size: 12))
+      }
+      .font(.system(size: 13))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(12)
+      .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+      .overlay {
+        RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08))
+          .allowsHitTesting(false)
+      }
+    }
+  }
+}
+
+struct SettingsOptionGroup<Options: View>: View {
+  let title: String
+  @ViewBuilder var options: () -> Options
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.caption).foregroundStyle(.secondary)
+      LazyVGrid(columns: settingsTileColumns, spacing: 6, content: options)
     }
   }
 }
@@ -904,6 +1104,7 @@ private struct SettingsRulerControl: View {
       Text(T(title)).frame(width: 76, alignment: .leading)
       VStack(spacing: 0) {
         Slider(value: sliderValue, in: 0...1)
+          .settingsPointingHand()
           .accessibilityLabel(T(title))
         HStack(spacing: 0) {
           ForEach(0..<21) { index in
@@ -918,8 +1119,10 @@ private struct SettingsRulerControl: View {
         .monospacedDigit().frame(width: 90, alignment: .trailing)
       Stepper(T(title), value: $value, in: range, step: 1)
         .labelsHidden()
+        .settingsPointingHand()
         .accessibilityLabel(T(title))
       Button(T("重置")) { value = min(range.upperBound, max(range.lowerBound, resetValue)) }
+        .settingsPointingHand()
     }
   }
 

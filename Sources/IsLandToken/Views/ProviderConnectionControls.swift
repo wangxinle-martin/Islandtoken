@@ -24,7 +24,9 @@ struct ProviderConnectionControls: View {
           HStack {
             Text(code).font(.body.monospaced()).textSelection(.enabled)
             Link(T("打开 GitHub 授权页"), destination: url)
+              .settingsPointingHand()
             Button(T("取消登录")) { operation?.cancel() }
+              .settingsPointingHand()
           }
         } else if operation != nil {
           ProgressView().controlSize(.small)
@@ -73,6 +75,7 @@ struct ProviderConnectionControls: View {
             await store.refreshProvider(provider, authorizeBrowserCookies: true)
           }
         }
+        .settingsPointingHand()
         .disabled(store.refreshing)
       }
     }
@@ -84,6 +87,7 @@ struct ProviderConnectionControls: View {
           }
         }
       }
+      .settingsPointingHand()
     }
     if sources.count <= 1, !capabilities.supportsConfigAPIKey, !capabilities.supportsConfigCookieHeader,
       capabilities.loginCommand == nil
@@ -95,13 +99,11 @@ struct ProviderConnectionControls: View {
   private func choices(
     _ title: String, options: [String], current: String, select: @escaping (String) -> Void
   ) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title).font(.caption).foregroundStyle(.secondary)
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-        ForEach(options, id: \.self) { option in
-          MultiTileChoice(selected: current == option, disabled: current == option) { select(option) } content: {
-            Text(optionTitle(option))
-          }
+    let selection = Binding(get: { current }, set: { if $0 != current { select($0) } })
+    return SettingsOptionGroup(title: title) {
+      ForEach(options, id: \.self) { option in
+        TileChoice(selection: selection, value: option) {
+          Text(optionTitle(option))
         }
       }
     }
@@ -137,11 +139,13 @@ struct ProviderConnectionControls: View {
             value.wrappedValue = ""
           }
         }
+        .settingsPointingHand()
         .disabled(value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         if configured {
           Button(T("清除")) {
             perform(cli) { try await ProviderConnection.clearCredential(kind, for: provider, cli: cli) }
           }
+          .settingsPointingHand()
         }
       }
     }

@@ -4,6 +4,9 @@ import LocalAuthentication
 import Security
 
 enum UsageService {
+  static let browserAuthorizationFailed =
+    "浏览器授权未完成。请确认已在浏览器登录，并在 macOS 钥匙串提示出现时允许访问，然后重试。"
+
   static func resolveCLI(custom: String = "", preferInstalledApp: Bool = false) -> String? {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCLI").path
@@ -41,10 +44,13 @@ enum UsageService {
       do {
         _ = try await ProcessRunner.run(
           cli, arguments: ["cookie", "refresh", "--provider", provider.rawValue,
-                           "--allow-keychain-prompt", "--format", "json"], timeout: 120)
+                           "--allow-keychain-prompt", "--format", "json"], timeout: 120,
+          requireSuccess: true)
       } catch is CancellationError {
         throw CancellationError()
-      } catch {}
+      } catch {
+        throw UsageError.message(browserAuthorizationFailed)
+      }
     }
     return try await codexBar(provider, cli: cli)
   }

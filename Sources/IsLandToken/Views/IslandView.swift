@@ -15,7 +15,7 @@ struct IslandView: View {
     let selectedMusicStyle = store.preferences.musicWaveStyle
     let musicStyle = selectedMusicStyle == .random ? state.randomMusicStyle : selectedMusicStyle
     let showsMusicAnimation = state.musicPlaying && musicStyle != .off
-    let placesMusicAtBottom = musicStyle == .bars || musicStyle == .shortLines
+    let placesMusicAtBottom = musicStyle == .bars || musicStyle == .shortLines || musicStyle == .polyline
     VStack(spacing: 0) {
       VStack(spacing: 0) {
         Button {
@@ -41,7 +41,7 @@ struct IslandView: View {
           .fixedSize(horizontal: true, vertical: false)
           .offset(x: shellTarget.offsetX - shellLayout.offsetX)
           .animation(
-            reduceMotion ? nil
+            reduceMotion || skipsShellTransition(to: shellTarget) ? nil
               : (shellTarget.width < shellLayout.width
                 ? IslandState.shellCollapseMotion : shellMotion),
             value: shellTarget)
@@ -93,8 +93,10 @@ struct IslandView: View {
       .overlay(alignment: .bottom) {
         ZStack {
           if showsMusicAnimation && placesMusicAtBottom {
-            IslandAudioWaveBackground(style: musicStyle) { state.musicMeter.levels }
-              .transition(.opacity)
+            IslandAudioWaveBackground(style: musicStyle) {
+              musicStyle == .bars ? state.musicMeter.levels : state.musicMeter.smoothedLevels
+            }
+            .transition(.opacity)
           }
         }
         .frame(height: state.headlineHeight)
@@ -111,7 +113,7 @@ struct IslandView: View {
           .animation(popupRevealMotion, value: state.popupRevealed)
           .allowsHitTesting(false)
         if store.refreshAnimationActive {
-          if [.radar, .pixels, .waves, .rain].contains(
+          if [.radar, .pixels, .waves, .rain, .bloom].contains(
             store.effectiveRefreshAnimation)
           {
             IslandRefreshEffects(style: store.effectiveRefreshAnimation)
@@ -163,7 +165,7 @@ struct IslandView: View {
       displayedShellOffsetX = layout.offsetX
       displayedShellExpansion = layout.expansion
     }
-    guard animated, !reduceMotion else {
+    guard animated, !reduceMotion, !skipsShellTransition(to: layout) else {
       var transaction = Transaction()
       transaction.animation = nil
       withTransaction(transaction) { apply() }
@@ -171,6 +173,10 @@ struct IslandView: View {
     }
     let isShrinking = displayedShellWidth.map { layout.width < $0 } ?? false
     withAnimation(isShrinking ? IslandState.shellCollapseMotion : shellMotion) { apply() }
+  }
+
+  private func skipsShellTransition(to layout: IslandShellLayout) -> Bool {
+    store.preferences.popupAnimation == .off && displayedShellExpansion != layout.expansion
   }
 
   private var shellMotion: Animation {
@@ -184,7 +190,8 @@ struct IslandView: View {
   // Reveal keeps the quick popup curve; retract matches the shell collapse so
   // height, width and headline contract together on one continuous motion.
   private var popupRevealMotion: Animation? {
-    reduceMotion ? nil : (state.popupRevealed ? popupMotion : IslandState.shellCollapseMotion)
+    guard !reduceMotion, store.preferences.popupAnimation == .pop else { return nil }
+    return state.popupRevealed ? popupMotion : IslandState.shellCollapseMotion
   }
 
   private var headlineAccessories: some View {

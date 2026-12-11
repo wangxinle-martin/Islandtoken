@@ -1,5 +1,5 @@
-- Sync all 116 providers from CodexBar 0.86.0, including the new Morse provider, with updated icons and default accent colors.
-- Configure provider sources, API keys, and cookies inside IsLandToken. Control popup card visibility for each provider.
-- The Codex popup shows available limit reset credits and expiration times. The Qoder popup shows used and total credits.
-- General settings now include eight refresh modes, refresh on open, and Low Power Mode. Low quota alerts tint the affected gauge or number.
-- Improve Settings sidebar clicks, provider detail layout, and the About page. Current release notes are shown in full.
+- Add a polyline music visualizer, a flower bloom refresh effect, smoother short-line audio, and a setting to turn popup animation on or off.
+- Add a Notifications page with separate session and weekly thresholds, pace and sign-in alerts, quota reset notifications, and Codex reset credit expiry reminders. On-screen alerts slide down from the Island and can be dismissed.
+- Show Codex credit balances, additional quota windows, and workspace personal spending limits in popup and provider views. Display prepaid balances when reported by CodexBar.
+- Show progress and errors during Qoder browser authorization and keep the last successful quota reading when a refresh fails.
+- Refine settings groups, option tiles, and switch alignment. Enable Debug at the bottom of About to preview on-screen alerts or use demo data from the sidebar.

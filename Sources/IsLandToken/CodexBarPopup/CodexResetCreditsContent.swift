@@ -1,5 +1,33 @@
 // CodexBar MIT, 928166f899471bbdcb72210641cdec91324d0154.
+import IslandCore
 import SwiftUI
+
+struct CodexCreditBalanceContent: View {
+  let balance: Double
+  let tint: Color
+
+  private var scale: Double {
+    let roundedScale = pow(10, ceil(log10(max(1_000, balance))))
+    return roundedScale.isFinite ? roundedScale : balance
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(T("额度")).font(.body.weight(.medium))
+      ProgressView(value: max(0, balance), total: scale)
+        .tint(tint)
+        .accessibilityLabel(T("额度"))
+        .accessibilityValue(T("余额：%@", balance.formatted()))
+      LabeledContent(
+        T("%@ 剩余", balance.formatted()),
+        value: T("刻度 %@", scale.formatted(.number.notation(.compactName))))
+        .font(.caption)
+      Divider()
+      LabeledContent(T("额外用量"), value: T("余额：%@", balance.formatted()))
+        .font(.body.weight(.medium))
+    }
+  }
+}
 
 struct CodexResetCreditPresentationItem: Equatable {
   let expiryText: String
@@ -9,6 +37,35 @@ struct CodexResetCreditPresentationItem: Equatable {
 struct CodexResetCreditsPresentation: Equatable {
   let text: String
   let items: [CodexResetCreditPresentationItem]
+
+  init?(reading: UsageReading?, now: Date) {
+    guard let reading, reading.provider == .codex, reading.error == nil else { return nil }
+    let count: Int
+    let expiries: [Date?]
+    if let inventory = reading.resetCredits {
+      expiries = inventory.map(\.expiresAt)
+        .filter { $0.map { $0 > now } ?? true }
+        .sorted { ($0 ?? .distantFuture) < ($1 ?? .distantFuture) }
+      count = expiries.count
+    } else if let summary = reading.resetCreditSummary,
+      summary.nextExpiresAt.map({ $0 > now }) ?? true
+    {
+      count = summary.available
+      expiries = summary.nextExpiresAt.map { [$0] } ?? []
+    } else {
+      return nil
+    }
+    let formatter = DateFormatter()
+    formatter.locale = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
+      ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
+    formatter.dateFormat = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
+      ? "MMM d, HH:mm" : "MM月dd日 HH:mm"
+    text = T("%d 次可用", count)
+    items = expiries.map {
+      let expiry = $0.map { formatter.string(from: $0) } ?? T("无到期时间")
+      return .init(expiryText: expiry, compactExpiryText: expiry)
+    }
+  }
 
   var expirySummaryText: String {
     let visibleItems = self.items.prefix(4).map(\.compactExpiryText)

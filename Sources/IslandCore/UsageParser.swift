@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 public enum UsageError: LocalizedError {
@@ -9,6 +10,7 @@ public enum UsageError: LocalizedError {
 public enum UsageParser {
   public static let browserCookieKeychainError =
     "浏览器 Cookie 需要钥匙串权限，请在连接设置中授权浏览器。"
+  public static let loginExpiredError = "登录已过期，请在原平台重新登录。"
 
   public static func date(_ value: Any?) -> Date? {
     if let number = value as? Double, number.isFinite { return Date(timeIntervalSince1970: number) }
@@ -57,6 +59,22 @@ public enum UsageParser {
       source: "CodexBar · \(entry["source"] as? String ?? "auto")",
       plan: identity?["loginMethod"] as? String)
     reading.accountEmail = identity?["accountEmail"] as? String ?? identity?["email"] as? String
+    let providerCost = usage["providerCost"] as? [String: Any]
+    if provider == .codex {
+      let credits = entry["credits"] as? [String: Any]
+      reading.credits = creditBalance(credits?["remaining"])
+      if reading.credits == nil, providerCost?["currencyCode"] as? String == "Credits",
+        providerCost?["balanceIsUnavailable"] as? Bool != true
+      {
+        reading.credits = creditBalance(providerCost?["balance"])
+      }
+    } else if providerCost?["balanceIsUnavailable"] as? Bool != true,
+      let currency = providerCost?["currencyCode"] as? String,
+      Locale.Currency(currency).isISOCurrency,
+      let amount = creditBalance(providerCost?["balance"])
+    {
+      reading.prepaidBalance = ProviderPrepaidBalance(amount: amount, currencyCode: currency)
+    }
     if provider == .codex, let summary = entry["resetCredits"] as? [String: Any],
       let available = summary["available"] as? Int, available >= 0
     {
@@ -64,6 +82,18 @@ public enum UsageParser {
         available: available, nextExpiresAt: date(summary["nextExpiresAt"]))
     }
     return reading
+  }
+  private static func creditBalance(_ value: Any?) -> Double? {
+    let balance: Double?
+    if let text = value as? String {
+      balance = Double(text)
+    } else if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+      balance = number.doubleValue
+    } else {
+      balance = nil
+    }
+    guard let balance, balance.isFinite else { return nil }
+    return balance
   }
   public static func codexResetCredits(_ data: Data, now: Date = Date()) -> [ResetCredit]? {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -98,7 +128,10 @@ public enum UsageParser {
   }
   public static func directCodex(_ data: Data) throws -> UsageReading {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      root["error"] == nil || root["error"] is NSNull,
       root["rate_limit"] is [String: Any] || root["additional_rate_limits"] is [[String: Any]]
+        || root["spend_control"] is [String: Any] || root["credits"] is [String: Any]
+        || (root["plan_type"] is String && root["rate_limit"] is NSNull)
     else { throw UsageError.message("Codex 额度响应格式已变化。") }
     let limit = root["rate_limit"] as? [String: Any] ?? [:]
     var windows = ["primary", "secondary"].compactMap { key -> QuotaWindow? in
@@ -107,35 +140,50 @@ public enum UsageParser {
       return QuotaWindow(
         id: key, title: title(provider: .codex, id: key, minutes: minutes),
         usedPercent: raw["used_percent"] as? Double, minutes: minutes,
-        resetsAt: date(raw["reset_at"]))
+        resetsAt: codexResetDate(raw))
     }
     for entry in root["additional_rate_limits"] as? [[String: Any]] ?? [] {
       guard let rates = entry["rate_limit"] as? [String: Any] else { continue }
       let name = (entry["limit_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let feature = (entry["metered_feature"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let spark = (name + feature).lowercased().contains("spark")
-      let keys = spark ? ["primary_window", "secondary_window"]
-        : [rates["primary_window"] is [String: Any] ? "primary_window" : "secondary_window"]
-      for key in keys {
+      let slug = (feature.isEmpty ? name : feature).lowercased()
+        .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "-")
+      guard spark || !slug.isEmpty else { continue }
+      let hasBothWindows = rates["primary_window"] is [String: Any] && rates["secondary_window"] is [String: Any]
+      let label = name.isEmpty ? feature : name
+      for key in ["primary_window", "secondary_window"] {
         guard let raw = rates[key] as? [String: Any] else { continue }
         let seconds = raw["limit_window_seconds"] as? Int ?? 0
         let minutes: Int? = seconds > 0 ? seconds / 60 : nil
         let weekly = seconds >= 6 * 86400 || (seconds <= 0 && key == "secondary_window")
-        let slug = (feature.isEmpty ? name : feature).lowercased()
-          .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "-")
-        guard spark || !slug.isEmpty else { continue }
-        let id = spark ? (weekly ? "codex-spark-weekly" : "codex-spark") : "codex-" + slug
+        let secondary = key == "secondary_window"
+        let id = spark ? (weekly ? "codex-spark-weekly" : "codex-spark")
+          : "codex-" + slug + (hasBothWindows && secondary ? "-secondary" : "")
         guard !windows.contains(where: { $0.id == id }) else { continue }
-        let reset = raw["reset_at"] as? Double ?? 0
-        windows.append(QuotaWindow(id: id,
-          title: spark ? (weekly ? "Codex Spark Weekly" : "Codex Spark 5-hour") : (name.isEmpty ? feature : name),
+        let windowTitle = spark ? (weekly ? "Codex Spark Weekly" : "Codex Spark 5-hour")
+          : hasBothWindows ? "\(label) · \(title(provider: .codex, id: secondary ? "secondary" : "primary", minutes: minutes))" : label
+        windows.append(QuotaWindow(id: id, title: windowTitle,
           usedPercent: raw["used_percent"] as? Double, minutes: minutes,
-          resetsAt: reset > 0 ? date(reset) : nil))
+          resetsAt: codexResetDate(raw)))
       }
     }
+    if let spend = root["spend_control"] as? [String: Any],
+      let individual = spend["individual_limit"] as? [String: Any],
+      let usedPercent = individual["used_percent"] as? Double
+    {
+      windows.append(QuotaWindow(
+        id: "codex-workspace-spend-limit", title: "工作区个人支出限额",
+        usedPercent: usedPercent, minutes: nil, resetsAt: codexResetDate(individual)))
+    }
+    let credits = root["credits"] as? [String: Any]
     return UsageReading(
-      provider: .codex, windows: windows, source: "直接读取 · OAuth", plan: root["plan_type"] as? String
-    )
+      provider: .codex, windows: windows, source: "直接读取 · OAuth", plan: root["plan_type"] as? String,
+      credits: credits?["unlimited"] as? Bool == true ? nil : creditBalance(credits?["balance"]))
+  }
+  private static func codexResetDate(_ window: [String: Any]) -> Date? {
+    guard let timestamp = window["reset_at"] as? Double, timestamp > 0 else { return nil }
+    return date(timestamp)
   }
   public static func directClaude(_ data: Data) throws -> UsageReading {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -165,7 +213,7 @@ public enum UsageParser {
     let lower = text.lowercased()
     if lower.contains("cookie access needs keychain permission") { return browserCookieKeychainError }
     if lower.contains("429") || lower.contains("rate limit") { return "请求受到限流，将在下一刷新周期重试。" }
-    if lower.contains("401") || lower.contains("expired") { return "登录已过期，请在原平台重新登录。" }
+    if lower.contains("401") || lower.contains("expired") { return loginExpiredError }
     if lower.contains("403") || lower.contains("scope") { return "登录权限不足，请重新登录并授权。" }
     if lower.contains("network") || lower.contains("connect") { return "网络连接失败，保留上次成功数据。" }
     return "采集失败，请检查本机登录状态与网络连接。"

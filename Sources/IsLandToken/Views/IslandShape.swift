@@ -377,12 +377,15 @@ struct IslandRefreshSparkle: View {
 struct IslandRefreshEffects: View {
   let style: RefreshAnimationStyle
   @State private var startedAt = Date()
+  @State private var flowers: [(x: CGFloat, y: CGFloat, radius: CGFloat, hue: Double, delay: Double)] = []
+  private let bloomPeriod = 1.6
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { timeline in
+      let t = reduceMotion ? 0.6 : max(0, timeline.date.timeIntervalSince(startedAt))
+      let bloomRound = style == .bloom ? Int(t / bloomPeriod) : 0
       Canvas { context, size in
-        let t = reduceMotion ? 0.6 : max(0, timeline.date.timeIntervalSince(startedAt))
         let w = size.width
         let h = size.height
         switch style {
@@ -431,12 +434,54 @@ struct IslandRefreshEffects: View {
                 at: CGPoint(x: CGFloat(i) * 18 + 9, y: y))
             }
           }
+        case .bloom:
+          drawBlooms(context, size: size, time: t.truncatingRemainder(dividingBy: bloomPeriod))
         default: break
+        }
+      }
+      .onChange(of: bloomRound, initial: true) { _, _ in
+        guard style == .bloom else { return }
+        let hues = [0.06, 0.13, 0.46, 0.73, 0.94].shuffled()
+        flowers = hues.prefix(Int.random(in: 3...5)).map { hue in
+          (
+            CGFloat.random(in: 0.10...0.90), CGFloat.random(in: 0.26...0.74),
+            CGFloat.random(in: 3...7), hue, Double.random(in: 0...0.35)
+          )
         }
       }
     }
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+
+  private func drawBlooms(_ context: GraphicsContext, size: CGSize, time: Double) {
+    let height = min(30, size.height)
+    for flower in flowers {
+      let radius = min(flower.radius, height * 0.22, size.width * 0.08)
+      let phase = reduceMotion ? 0.45 : (time - flower.delay) / 1.18
+      guard (0..<1).contains(phase) else { continue }
+      let opening = 1 - pow(1 - min(1, phase / 0.36), 3)
+      let opacity = min(1, phase / 0.12, (1 - phase) / 0.38)
+      let x = size.width * flower.x
+      let y = height * flower.y
+      let petalLength = radius * opening
+      let color = Color(hue: flower.hue, saturation: 0.25, brightness: 1)
+
+      for petal in 0..<6 {
+        let angle = Double(petal) * .pi / 3 - .pi / 2
+        let transform = CGAffineTransform(translationX: x, y: y).rotated(by: angle)
+        let shape = Path(ellipseIn: CGRect(
+          x: radius * 0.12, y: -petalLength * 0.24,
+          width: petalLength, height: petalLength * 0.48)).applying(transform)
+        context.fill(shape, with: .color(color.opacity(opacity * 0.56)))
+      }
+
+      let centerRadius = radius * 0.17
+      let center = Path(ellipseIn: CGRect(
+        x: x - centerRadius, y: y - centerRadius,
+        width: centerRadius * 2, height: centerRadius * 2))
+      context.fill(center, with: .color(Color(red: 1, green: 0.92, blue: 0.75).opacity(opacity * 0.72)))
+    }
   }
 }
 
@@ -451,6 +496,7 @@ struct IslandAudioWaveBackground: View {
   let style: MusicWaveStyle
   let audioLevels: () -> MusicWaveLevels?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.displayScale) private var displayScale
   @State private var startedAt = Date()
 
   var body: some View {
@@ -461,7 +507,7 @@ struct IslandAudioWaveBackground: View {
         switch style {
         case .off, .random:
           break
-        case .bars, .shortLines:
+        case .bars, .shortLines, .polyline:
           renderBands(context, size: size, time: t, levels: levels)
         case .bouncingNotes:
           renderNotes(context, size: size, time: t, levels: levels)
@@ -513,17 +559,26 @@ struct IslandAudioWaveBackground: View {
     _ context: GraphicsContext, size: CGSize, time: Double, levels: MusicWaveLevels?
   ) {
     let inset: CGFloat = 4
-    let groupGap: CGFloat = 6
+    let isShortLines = style == .shortLines
+    let lineGap = 1 / displayScale
+    let groupGap: CGFloat = isShortLines ? 0 : 6
     let availableWidth = size.width - 2 * (inset + groupGap)
     guard availableWidth > 0, size.height > 6 else { return }
     let bass = levels?.bass ?? (0.46 + 0.22 * sin(time * 5))
     let midrange = levels?.midrange ?? (0.40 + 0.18 * sin(time * 4 - 1))
     let treble = levels?.treble ?? (0.35 + 0.14 * sin(time * 6 - 2))
     let bandLevels = [bass, midrange, treble]
+    if style == .polyline {
+      renderPolyline(context, size: size, time: time, bandLevels: bandLevels)
+      return
+    }
     let groupWidth = availableWidth / CGFloat(bandLevels.count)
-    let barsPerGroup = min(13, max(1, Int(groupWidth / 7)))
+    let barsPerGroup = isShortLines
+      ? min(18, max(1, Int(groupWidth / 5)))
+      : min(13, max(1, Int(groupWidth / 7)))
     let spacing = groupWidth / CGFloat(barsPerGroup)
-    let width = min(3, spacing * 0.48)
+    guard !isShortLines || spacing > lineGap else { return }
+    let width = min(4, spacing * 0.6)
     let baseline = size.height
     let maxHeight = size.height * 0.64
     let minHeight: CGFloat = 2
@@ -533,10 +588,12 @@ struct IslandAudioWaveBackground: View {
       for index in 0..<barsPerGroup {
         let position = Double(index) / Double(max(1, barsPerGroup - 1))
         let motion: Double
-        if style == .shortLines {
-          let phase = Double(index) * 2.4 + Double(band) * 1.7
-          let speed = 4.5 + Double(index % 4) * 0.9
-          motion = 0.5 + 0.5 * sin(phase - time * speed)
+        if isShortLines {
+          // Each line follows its band's energy with a distinct phase and speed.
+          let lineIndex = band * 18 + index
+          let phase = Double(lineIndex) * 2.4
+          let speed = 5 + Double((lineIndex * 7) % 11) * 0.4
+          motion = 0.65 + 0.35 * sin(phase - time * speed)
         } else {
           motion = 0.60 + 0.40 * sin(position * 6 - time * 6 + Double(band) * 2)
         }
@@ -545,8 +602,8 @@ struct IslandAudioWaveBackground: View {
         let x = groupStart + spacing * (CGFloat(index) + 0.5)
         let topY = baseline - height
 
-        if style == .shortLines {
-          let halfLength = min(2.5, spacing * 0.34)
+        if isShortLines {
+          let halfLength = (spacing - lineGap) / 2
           let segment = Path { path in
             path.move(to: CGPoint(x: x - halfLength, y: topY))
             path.addLine(to: CGPoint(x: x + halfLength, y: topY))
@@ -564,5 +621,34 @@ struct IslandAudioWaveBackground: View {
         }
       }
     }
+  }
+
+  private func renderPolyline(
+    _ context: GraphicsContext, size: CGSize, time: Double, bandLevels: [Double]
+  ) {
+    let pointsPerBand = 10
+    let pointCount = bandLevels.count * pointsPerBand
+    let inset: CGFloat = 4
+    let step = (size.width - 2 * inset) / CGFloat(pointCount - 1)
+    let baseline = size.height - 2
+    let trace = Path { path in
+      for (band, energy) in bandLevels.enumerated() {
+        for index in 0..<pointsPerBand {
+          let pointIndex = band * pointsPerBand + index
+          let motion = 0.55 + 0.45 * sin(Double(pointIndex) * 2.4 - time * 7)
+          let point = CGPoint(
+            x: inset + CGFloat(pointIndex) * step,
+            y: baseline - size.height * 0.58 * energy * motion)
+          if pointIndex == 0 {
+            path.move(to: point)
+          } else {
+            path.addLine(to: point)
+          }
+        }
+      }
+    }
+    context.stroke(
+      trace, with: .color(.white.opacity(0.48)),
+      style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
   }
 }

@@ -89,6 +89,9 @@ enum UserFacingText {
     if let range = title.range(of: " · ", options: .backwards) {
       let prefix = String(title[..<range.lowerBound])
       let suffix = String(title[range.upperBound...])
+      if let parts = quotaWindowParts(in: suffix) {
+        return "\(prefix) · \(parts.amount)-\(parts.unit) Quota"
+      }
       if suffix.hasSuffix(" 天") {
         let days = String(suffix.dropLast(2))
         if !prefix.isEmpty, !days.isEmpty, days.allSatisfy(\.isNumber) {

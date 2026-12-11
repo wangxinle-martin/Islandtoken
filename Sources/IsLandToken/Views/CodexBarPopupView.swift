@@ -126,29 +126,9 @@ struct CodexBarPopupView: View {
         .padding(.top, 12)
       }
 
-      if providers.contains(where: { !recentSamples(provider: $0).isEmpty }) {
+      if providers.contains(where: { CodexResetCreditsPresentation(reading: store.readings[$0], now: now) != nil }) {
         providerRow { provider in
-          let reading = store.readings[provider]
-          PopupRecentSamplesSection(
-            samples: recentSamples(provider: provider),
-            windowTitles: sampleWindowTitles(reading),
-            remaining: store.preferences.remaining)
-        }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { store.readings[$0]?.windows.isEmpty != false }) {
-        providerRow { provider in
-          if store.readings[provider]?.windows.isEmpty != false {
-            Text(T("暂无额度数据")).font(.subheadline).foregroundStyle(.secondary)
-          }
-        }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { resetCredits(store.readings[$0], now: now) != nil }) {
-        providerRow { provider in
-          if let resetCredits = resetCredits(store.readings[provider], now: now) {
+          if let resetCredits = CodexResetCreditsPresentation(reading: store.readings[provider], now: now) {
             VStack(alignment: .leading, spacing: 12) {
               Divider()
               CodexResetCreditsContent(presentation: resetCredits)
@@ -163,8 +143,44 @@ struct CodexBarPopupView: View {
           if let credits = store.readings[provider]?.credits {
             VStack(alignment: .leading, spacing: 12) {
               Divider()
-              Text(T("可用积分 %@", credits.formatted())).font(.body.weight(.medium))
+              if provider == .codex {
+                CodexCreditBalanceContent(balance: credits, tint: store.preferences.providerColor(provider))
+              } else {
+                Text(T("可用积分 %@", credits.formatted())).font(.body.weight(.medium))
+              }
             }
+          }
+        }
+        .padding(.top, 12)
+      }
+
+      if providers.contains(where: { store.readings[$0]?.prepaidBalance != nil }) {
+        providerRow { provider in
+          if let balance = store.readings[provider]?.prepaidBalance {
+            VStack(alignment: .leading, spacing: 12) {
+              Divider()
+              LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
+            }
+          }
+        }
+        .padding(.top, 12)
+      }
+
+      if providers.contains(where: { !recentSamples(provider: $0).isEmpty }) {
+        providerRow { provider in
+          let reading = store.readings[provider]
+          PopupRecentSamplesSection(
+            samples: recentSamples(provider: provider),
+            windowTitles: sampleWindowTitles(reading),
+            remaining: store.preferences.remaining)
+        }
+        .padding(.top, 12)
+      }
+
+      if providers.contains(where: { hasNoQuotaOrBalance($0) }) {
+        providerRow { provider in
+          if hasNoQuotaOrBalance(provider) {
+            Text(T("暂无额度数据")).font(.subheadline).foregroundStyle(.secondary)
           }
         }
         .padding(.top, 12)
@@ -183,6 +199,11 @@ struct CodexBarPopupView: View {
 
   private var maximumWindowCount: Int {
     providers.map { visibleWindows(store.readings[$0]).count }.max() ?? 0
+  }
+
+  private func hasNoQuotaOrBalance(_ provider: Provider) -> Bool {
+    let reading = store.readings[provider]
+    return reading?.windows.isEmpty != false && reading?.prepaidBalance == nil && reading?.credits == nil
   }
 
   private func providerRow<Content: View>(
@@ -260,35 +281,6 @@ struct CodexBarPopupView: View {
     } else {
       PopupUnavailableCostSection()
     }
-  }
-  private func resetCredits(_ reading: UsageReading?, now: Date) -> CodexResetCreditsPresentation? {
-    guard let reading, reading.provider == .codex, reading.error == nil else { return nil }
-    let count: Int
-    let expiries: [Date?]
-    if let inventory = reading.resetCredits {
-      expiries = inventory.map(\.expiresAt)
-        .filter { $0.map { $0 > now } ?? true }
-        .sorted { ($0 ?? .distantFuture) < ($1 ?? .distantFuture) }
-      count = expiries.count
-    } else if let summary = reading.resetCreditSummary,
-      summary.nextExpiresAt.map({ $0 > now }) ?? true
-    {
-      count = summary.available
-      expiries = summary.nextExpiresAt.map { [$0] } ?? []
-    } else {
-      return nil
-    }
-    let formatter = DateFormatter()
-    formatter.locale = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-      ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
-    formatter.dateFormat = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-      ? "MMM d, HH:mm" : "MM月dd日 HH:mm"
-    return .init(
-      text: T("%d 次可用", count),
-      items: expiries.map {
-        let text = $0.map { formatter.string(from: $0) } ?? T("无到期时间")
-        return .init(expiryText: text, compactExpiryText: text)
-      })
   }
   private func money(_ amount: Double?) -> String {
     amount.map { String(format: "$%.2f", $0) } ?? "—"

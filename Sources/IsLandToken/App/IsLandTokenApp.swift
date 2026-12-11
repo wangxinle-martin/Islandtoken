@@ -71,6 +71,7 @@ struct IsLandTokenApp: App {
       }
     }
   }
+
 }
 
 /// Keeps the first control click actionable when a settings window is opened
@@ -137,8 +138,61 @@ final class DashboardWindow: NSWindow {
   }
 }
 
+private struct NotificationBannerView: View {
+  let text: String
+  let dismiss: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var revealed = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 18)
+    HStack(spacing: 12) {
+      Text(text)
+        .font(.callout.weight(.medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button(action: dismiss) {
+        Image(systemName: "xmark")
+          .font(.system(size: 11, weight: .semibold))
+          .frame(width: 26, height: 26)
+          .background(.primary.opacity(0.1), in: Circle())
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .settingsPointingHand()
+      .accessibilityLabel(T("关闭"))
+    }
+    .padding(.horizontal, 14)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background { NotificationGlassBackdrop().clipShape(shape) }
+    .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+    .offset(y: revealed || reduceMotion ? 0 : -18)
+    .opacity(revealed || reduceMotion ? 1 : 0)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .clipped()
+    .onAppear {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { revealed = true }
+    }
+  }
+}
+
+private struct NotificationGlassBackdrop: NSViewRepresentable {
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.material = .popover
+    view.blendingMode = .behindWindow
+    view.state = .active
+    return view
+  }
+
+  func updateNSView(_ view: NSVisualEffectView, context: Context) {
+    view.alphaValue = reduceTransparency ? 1 : 0.76
+  }
+}
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
   static weak var shared: AppDelegate?
   var island: IslandController?
   private var dashboard: NSWindow?
@@ -147,6 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var languageObserver: NSObjectProtocol?
   private var verificationTimer: Timer?
   private var resetSubscription: AnyCancellable?
+  private var notificationBannerSubscription: AnyCancellable?
+  private var notificationBannerPanel: NSPanel?
+  private var notificationBannerDismissal: Task<Void, Never>?
   private var updateSubscription: AnyCancellable?
   private var updateWindow: NSWindow?
   private var notifiedVersions: Set<String> = []
@@ -155,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private let confetti = ScreenConfettiOverlayController()
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
+    UNUserNotificationCenter.current().delegate = self
     languageObserver = NotificationCenter.default.addObserver(
       forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
     ) { [weak self] _ in
@@ -181,6 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
     }
     resetSubscription = store.$resetEvent.dropFirst().sink { [weak self] _ in self?.showConfetti() }
+    notificationBannerSubscription = store.$notificationBanner.compactMap { $0 }.sink { [weak self] text in
+      self?.showNotificationBanner(text)
+    }
     island = IslandController(store: store)
     if CommandLine.arguments.contains("--demo") { store.setDemo(true) }
     store.start()
@@ -264,6 +325,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AppUpdateInstaller.commitRecoveredTransactionIfNeeded()
       }
     }
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    guard notification.request.identifier.hasPrefix("islandtoken-quota-") else { return [] }
+    return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
+  }
+
+  func previewNotificationBanner() {
+    showNotificationBanner(T("屏幕文字提醒预览"))
+  }
+
+  private func showNotificationBanner(_ text: String) {
+    let anchor = island?.notificationAnchor
+    let screen = anchor?.screen
+      ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    guard let bounds = screen?.visibleFrame else { return }
+    dismissNotificationBanner()
+    let width = min(430, bounds.width - 32)
+    let height: CGFloat = 60
+    let centerX = anchor?.centerX ?? bounds.midX
+    let x = min(max(bounds.minX + 8, centerX - width / 2), bounds.maxX - width - 8)
+    let top = min(bounds.maxY, anchor.map { $0.bottomY - 5 } ?? (bounds.maxY - 28))
+    let frame = NSRect(x: x, y: max(bounds.minY + 8, top - height), width: width, height: height)
+    let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.backgroundColor = .clear
+    panel.isOpaque = false
+    panel.isReleasedWhenClosed = false
+    panel.hidesOnDeactivate = false
+    panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.contentView = NSHostingView(rootView: NotificationBannerView(text: text) { [weak self] in
+      self?.dismissNotificationBanner()
+    })
+    notificationBannerPanel = panel
+    panel.orderFrontRegardless()
+    notificationBannerDismissal = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(5)) } catch { return }
+      self?.dismissNotificationBanner()
+    }
+  }
+
+  private func dismissNotificationBanner() {
+    notificationBannerDismissal?.cancel()
+    notificationBannerDismissal = nil
+    notificationBannerPanel?.orderOut(nil)
+    notificationBannerPanel = nil
   }
   func showConfetti() {
     let preferences = AppStore.shared.preferences

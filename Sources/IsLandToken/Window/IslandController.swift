@@ -469,6 +469,13 @@ final class IslandController {
       if settings.detailInteraction == .none {
         self.setExpanded(false, animatingCollapse: false)
         self.state.pinned = false
+      } else if !self.animatesPopup, self.state.expanded,
+        self.popupRevealTask != nil || self.popupInteractionTask != nil
+      {
+        self.cancelPopupReveal()
+        self.cancelPopupInteraction()
+        self.beginPopupRevealAfterShellExpansion()
+        self.updatePointer()
       }
       self.reposition()
     }.store(in: &subscriptions)
@@ -705,10 +712,20 @@ final class IslandController {
     let playing = !processes.isEmpty
     if state.musicPlaying != playing {
       if playing {
-        state.randomMusicStyle = [MusicWaveStyle.bars, .shortLines, .bouncingNotes].randomElement() ?? .bars
+        state.randomMusicStyle = MusicWaveStyle.allCases.filter { $0 != .off && $0 != .random }
+          .randomElement() ?? .bars
       }
       state.musicPlaying = playing
     }
+  }
+
+  var notificationAnchor: (screen: NSScreen, centerX: CGFloat, bottomY: CGFloat)? {
+    guard panel.isVisible, store.preferences.isIslandVisible, !locked,
+      let screen = panel.screen
+    else { return nil }
+    let popupHeight = state.popupRevealed ? state.popupHeight : 0
+    return (screen, screen.frame.midX + state.horizontalOffset(store.preferences),
+            panel.frame.maxY - state.headlineHeight - popupHeight)
   }
 
   func reposition() {
@@ -894,7 +911,7 @@ final class IslandController {
       cancelPopupInteraction()
       state.popupInteractionEnabled = false
       state.popupRevealed = false
-      if animatingCollapse && hadVisiblePopup {
+      if animatingCollapse && hadVisiblePopup && animatesPopup {
         beginPopupFrameHoldForCollapse()
         collapseShellAfterPopupRetracts(collapseHeadline: collapseHeadline)
       } else {
@@ -909,11 +926,16 @@ final class IslandController {
     }
   }
 
+  private var animatesPopup: Bool {
+    store.preferences.popupAnimation == .pop
+      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  }
+
   /// The horizontal shell finishes first. The detail viewport is then the only
   /// element that changes vertically, so the popup reads as a top-down reveal
   /// instead of a uniformly growing card.
   private func beginPopupRevealAfterShellExpansion() {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+    guard animatesPopup else {
       state.popupRevealed = true
       state.shellHitTestExpanded = true
       state.popupInputCaptured = true
@@ -956,7 +978,7 @@ final class IslandController {
   }
 
   private func collapseShellAfterPopupRetracts(collapseHeadline: Bool) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+    guard animatesPopup else {
       state.shellHitTestExpanded = false
       state.popupInputCaptured = false
       compactShell(collapseHeadline: collapseHeadline)
@@ -996,7 +1018,9 @@ final class IslandController {
       if collapseHeadline { self.state.headlineRevealed = false }
       self.state.shellExpanded = false
     }
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      || (state.shellExpanded && !animatesPopup)
+    {
       apply()
     } else {
       withAnimation(IslandState.shellCollapseMotion) { apply() }
@@ -1004,7 +1028,7 @@ final class IslandController {
   }
 
   private func enablePopupInteractionAfterReveal() {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+    guard animatesPopup else {
       state.popupInteractionEnabled = true
       updatePointer()
       return
@@ -1034,7 +1058,7 @@ final class IslandController {
 
   private func beginPopupFrameHoldForCollapse() {
     guard dashboardPresentationActive,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      animatesPopup,
       popupFrameHoldTask == nil,
       panel.frame.height > state.headlineHeight + 12
     else { return }

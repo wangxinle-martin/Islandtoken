@@ -4,16 +4,20 @@ import SwiftUI
 enum SettingsPage: String, CaseIterable, Identifiable {
   case general = "通用"
   case overview = "用量"
+  case notifications = "通知"
   case island = "灵动岛"
   case about = "关于"
+  case debug = "调试"
   var id: String { rawValue }
   var title: String { T(rawValue) }
   var symbol: String {
     switch self {
     case .general: "gearshape"
     case .overview: "square.grid.2x2"
+    case .notifications: "bell.badge"
     case .island: "capsule"
     case .about: "info.circle"
+    case .debug: "ladybug"
     }
   }
 }
@@ -46,7 +50,6 @@ struct DashboardView: View {
   @State private var selection: SidebarSelection = .page(.general)
   @State private var providerSearch = ""
   @State private var previewExpanded = false
-  @State private var demoSettingsPresented = false
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
   var body: some View {
     VStack(spacing: 0) {
@@ -90,6 +93,7 @@ struct DashboardView: View {
           }
         }
         .buttonStyle(.borderless)
+        .settingsPointingHand()
         .help(T(columnVisibility == .detailOnly ? "展开左侧菜单" : "收起左侧菜单"))
 
         Button {
@@ -109,6 +113,7 @@ struct DashboardView: View {
           }
         }
         .buttonStyle(.borderless)
+        .settingsPointingHand()
         .disabled(store.refreshing || store.demoMode).help(T("刷新数据 ⌘R")).keyboardShortcut("r")
 
         Button {
@@ -120,6 +125,7 @@ struct DashboardView: View {
           }
         }
         .buttonStyle(.borderless)
+        .settingsPointingHand()
         .help(T("显示或隐藏灵动岛"))
         .disabled(store.preferences.islandHeadlinePlacement == nil)
         .accessibilityLabel(T("显示或隐藏灵动岛"))
@@ -134,13 +140,13 @@ struct DashboardView: View {
           }
         }
         .buttonStyle(.borderless)
+        .settingsPointingHand()
         .disabled(store.preferences.islandHeadlinePlacement == nil)
         .help(T(islandState.expanded ? "收起灵动岛详情" : "显示灵动岛详情"))
         .accessibilityLabel(T(islandState.expanded ? "收起灵动岛详情" : "显示灵动岛详情"))
 
         Button {
           previewExpanded.toggle()
-          if !previewExpanded { demoSettingsPresented = false }
         } label: {
           HStack(spacing: 6) {
             Image(systemName: previewExpanded ? "eye" : "eye.slash")
@@ -148,6 +154,7 @@ struct DashboardView: View {
           }
         }
         .buttonStyle(.borderless)
+        .settingsPointingHand()
         .help(T(previewExpanded ? "收起预览区域" : "展开预览区域"))
         .accessibilityLabel(T("预览"))
         .accessibilityValue(T(previewExpanded ? "已显示" : "已隐藏"))
@@ -176,20 +183,6 @@ struct DashboardView: View {
           .padding(.leading, 16)
           .allowsHitTesting(false)
       }
-      .overlay(alignment: .trailing) {
-        Button {
-          demoSettingsPresented.toggle()
-        } label: {
-          Image(systemName: "ellipsis.circle")
-        }
-        .buttonStyle(.borderless)
-        .help(T("演示预览"))
-        .accessibilityLabel(T("演示预览"))
-        .popover(isPresented: $demoSettingsPresented, arrowEdge: .bottom) {
-          previewPopover
-        }
-        .padding(.trailing, 16)
-      }
       .overlay(alignment: .bottom) { Divider() }
   }
 
@@ -204,7 +197,7 @@ struct DashboardView: View {
           }
         }.padding(.horizontal, 18).padding(.top, 24).padding(.bottom, 25)
         List {
-          ForEach(SettingsPage.allCases) { item in
+          ForEach(SettingsPage.allCases.filter { $0 != .debug || store.preferences.debugMenuEnabled }) { item in
             sidebarButton(.page(item)) { pageRow(item) }
           }
           // Keep the provider controls in a normal list row so macOS does not add
@@ -223,6 +216,7 @@ struct DashboardView: View {
                       .foregroundStyle(.secondary)
                   }
                   .buttonStyle(.plain)
+                  .settingsPointingHand()
                   .padding(.trailing, 7)
                   .help(T("清除搜索"))
                 }
@@ -236,6 +230,7 @@ struct DashboardView: View {
                   .contentShape(Rectangle())
               }
               .buttonStyle(.borderless)
+              .settingsPointingHand()
               .fixedSize()
               .help(
                 currentProviderSortOrder == .alphabetically
@@ -266,28 +261,8 @@ struct DashboardView: View {
         .frame(maxWidth: 1040)
         .frame(maxWidth: .infinity)
       }
+      .toggleStyle(SettingsSwitchStyle())
     }
-  }
-
-  private var previewPopover: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Toggle(T("使用演示数据预览样式"), isOn: Binding(get: { store.demoMode }, set: { store.setDemo($0) }))
-      VStack(alignment: .leading, spacing: 8) {
-        Text(T("演示剩余额度")).font(.caption).foregroundStyle(.secondary)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
-          ForEach(DemoPreset.allCases) { preset in
-            TileChoice(
-              selection: Binding(get: { store.demoPreset }, set: { store.setDemoPreset($0) }),
-              value: preset
-            ) { Text(T(preset.rawValue)) }
-          }
-        }
-      }
-      Text(T("橙色、红色档位直接预览对应告警颜色；选择随机数据可为各平台生成不同的额度与趋势，再次点击可重新生成。"))
-        .font(.caption).foregroundStyle(.secondary)
-    }
-    .padding(16)
-    .frame(width: 560)
   }
 
   @ViewBuilder
@@ -296,9 +271,11 @@ struct DashboardView: View {
       SettingsStatusContent(store: store)
       switch selectedPage {
       case .general: GeneralSettingsView(store: store)
+      case .notifications: NotificationSettingsView(store: store)
       case .overview: overview
       case .island: IslandSettingsView(store: store)
-      case .about: AboutSettingsView()
+      case .about: AboutSettingsView(store: store)
+      case .debug: DebugSettingsView(store: store)
       }
     }
   }
@@ -349,6 +326,7 @@ struct DashboardView: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .settingsPointingHand()
     .accessibilityAddTraits(selection == destination ? .isSelected : [])
     .listRowBackground(selection == destination ? Color.accentColor.opacity(0.2) : nil)
   }
@@ -568,7 +546,7 @@ struct ProviderCard: View {
               ResetLabel(window: window, absolute: store.preferences.absoluteResetTime)
             }
           }
-        } else {
+        } else if reading?.prepaidBalance == nil && reading?.credits == nil {
           Text("—").font(.system(size: 36, weight: .light)).foregroundStyle(.secondary)
           Text(T(store.refreshing ? "正在读取平台额度…" : "等待连接")).font(.system(size: 11)).foregroundStyle(
             .secondary)
@@ -582,10 +560,16 @@ struct ProviderCard: View {
         if let credits = reading?.credits {
           Text(T("可用积分 %@", credits.formatted())).font(.system(size: 10)).foregroundStyle(.secondary)
         }
+        if let balance = reading?.prepaidBalance {
+          LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
+            .font(.system(size: 11))
+        }
         HStack {
           Text(reading.map { UserFacingText.source($0.source) } ?? T("尚未同步")).lineLimit(1)
           Spacer()
-          if let reading, !reading.windows.isEmpty { Text(UserFacingText.time(reading.updatedAt)) }
+          if let reading, !reading.windows.isEmpty || reading.prepaidBalance != nil || reading.credits != nil {
+            Text(UserFacingText.time(reading.updatedAt))
+          }
         }.font(.system(size: 8)).foregroundStyle(.tertiary)
       }.frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
     }

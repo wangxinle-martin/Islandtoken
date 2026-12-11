@@ -20,6 +20,9 @@ swiftc -parse-as-library -I "$BIN_DIR/Modules" \
     "$BIN_DIR/IslandCore.build/"*.swift.o \
     Sources/IsLandToken/CodexBarPopup/Compatibility.swift \
     Sources/IsLandToken/CodexBarPopup/MenuCardMetricModel.swift \
+    Sources/IsLandToken/CodexBarPopup/UsagePace.swift \
+    Sources/IsLandToken/CodexBarPopup/PaceAdapter.swift \
+    Sources/IsLandToken/CodexBarPopup/UsagePaceText.swift \
     Sources/IsLandToken/App/UserFacingText.swift \
     Sources/IsLandToken/Stores/AppStore.swift \
     Sources/IsLandToken/Services/ProviderConnection.swift \

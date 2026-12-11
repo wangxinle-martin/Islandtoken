@@ -110,6 +110,11 @@ final class UsageParserTests: XCTestCase {
 
   func testCodexResetCredits() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
+    XCTAssertNil(CodexReminderStage(deadline: now, now: now))
+    XCTAssertNil(CodexReminderStage(deadline: now + 86_401, now: now))
+    XCTAssertEqual(CodexReminderStage(deadline: now + 86_400, now: now), .day)
+    XCTAssertEqual(CodexReminderStage(deadline: now + 3_601, now: now), .day)
+    XCTAssertEqual(CodexReminderStage(deadline: now + 3_600, now: now), .hour)
     let data = Data("""
       {"credits":[
         {"id":"future","reset_type":"codex_rate_limits","status":"available","expires_at":1800003600},
@@ -129,14 +134,31 @@ final class UsageParserTests: XCTestCase {
 
     let cli = Data("""
       [{"provider":"codex","source":"oauth","usage":{},
+        "credits":{"remaining":112.4},
         "resetCredits":{"available":3,"nextExpiresAt":"2027-02-01T09:00:00Z"}}]
       """.utf8)
     let reading = try UsageParser.codexBar(cli, provider: .codex)
+    XCTAssertEqual(reading.credits, 112.4)
     XCTAssertEqual(reading.resetCreditSummary?.available, 3)
     XCTAssertEqual(
       reading.resetCreditSummary?.nextExpiresAt,
       ISO8601DateFormatter().date(from: "2027-02-01T09:00:00Z"))
     XCTAssertNil(reading.resetCredits)
+    let zero = Data(#"{"rate_limit":{},"credits":{"has_credits":false,"unlimited":false,"balance":"0"}}"#.utf8)
+    XCTAssertEqual(try UsageParser.directCodex(zero).credits, 0)
+    let deficit = Data(#"{"rate_limit":{},"credits":{"unlimited":false,"balance":"-2.5"}}"#.utf8)
+    XCTAssertEqual(try UsageParser.directCodex(deficit).credits, -2.5)
+    let unknown = Data(#"{"rate_limit":{},"credits":{"has_credits":true,"unlimited":false,"balance":null}}"#.utf8)
+    XCTAssertNil(try UsageParser.directCodex(unknown).credits)
+    let prepaid = Data(#"{"provider":"openai","usage":{"providerCost":{"balance":0,"currencyCode":"USD","used":12,"limit":100}}}"#.utf8)
+    let wallet = try UsageParser.codexBar(prepaid, provider: .openai)
+    XCTAssertEqual(wallet.prepaidBalance?.amount, 0)
+    XCTAssertEqual(wallet.prepaidBalance?.currencyCode, "USD")
+    XCTAssertTrue(wallet.windows.isEmpty)
+    let workspace = Data(#"{"provider":"codex","usage":{"providerCost":{"balance":90.5,"currencyCode":"Credits"}}}"#.utf8)
+    XCTAssertEqual(try UsageParser.codexBar(workspace, provider: .codex).credits, 90.5)
+    let unavailable = Data(#"{"provider":"codex","usage":{"providerCost":{"balance":0,"currencyCode":"Credits","balanceIsUnavailable":true}}}"#.utf8)
+    XCTAssertNil(try UsageParser.codexBar(unavailable, provider: .codex).credits)
   }
 
   func testLocalProviderCatalog() throws {
@@ -187,6 +209,34 @@ final class UsageParserTests: XCTestCase {
     XCTAssertNil(reading.window("codex-spark")?.resetsAt)
     XCTAssertEqual(reading.window("codex-spark-weekly")?.minutes, 10080)
     XCTAssertEqual(reading.window("codex-gpt-reserve")?.title, "Reserve")
+    let workspace = Data("""
+      {
+        "plan_type": "enterprise",
+        "rate_limit": null,
+        "additional_rate_limits": [{
+          "limit_name": "Reserve", "metered_feature": "gpt-reserve",
+          "rate_limit": {
+            "primary_window": {"used_percent": 8, "limit_window_seconds": 18000},
+            "secondary_window": {"used_percent": 9, "limit_window_seconds": 604800}
+          }
+        }],
+        "spend_control": {
+          "reached": false,
+          "individual_limit": {"used_percent": 26, "reset_at": 1800003600}
+        }
+      }
+      """.utf8)
+    let updated = try UsageParser.directCodex(workspace)
+    XCTAssertEqual(updated.windows.count, 3)
+    XCTAssertEqual(updated.window("codex-gpt-reserve")?.usedPercent, 8)
+    XCTAssertEqual(updated.window("codex-gpt-reserve-secondary")?.usedPercent, 9)
+    let spendLimit = updated.window("codex-workspace-spend-limit")
+    XCTAssertEqual(spendLimit?.remainingPercent, 74)
+    XCTAssertEqual(spendLimit?.resetsAt, Date(timeIntervalSince1970: 1_800_003_600))
+
+    let empty = Data(#"{"plan_type":"enterprise","rate_limit":null,"credits":null}"#.utf8)
+    XCTAssertTrue(try UsageParser.directCodex(empty).windows.isEmpty)
+
   }
   func testProviderDisplayStyleSelection() throws {
     var preferences = Preferences()
@@ -434,6 +484,33 @@ final class UsageParserTests: XCTestCase {
     XCTAssertEqual(preferences.horizontalOffset, -125)
     let legacy = try JSONDecoder().decode(Preferences.self, from: data("{}"))
     XCTAssertEqual(legacy.horizontalOffset, 0)
+    XCTAssertEqual(legacy.notificationTiming, .always)
+    XCTAssertEqual(legacy.popupAnimation, .pop)
+    XCTAssertTrue(legacy.notifyLowQuota)
+    XCTAssertFalse(legacy.notifyQuotaReset)
+    let oldThresholds = try JSONDecoder().decode(Preferences.self, from: data(#"{"warningPercent":35,"criticalPercent":10,"celebrateReset":false}"#))
+    XCTAssertEqual(oldThresholds.sessionNotificationThresholds.level(remaining: 30), 1)
+    XCTAssertEqual(oldThresholds.weeklyNotificationThresholds.level(remaining: 10), 2)
+    XCTAssertEqual(oldThresholds.resetCelebration, .off)
+    XCTAssertFalse(legacy.notifyUpcomingCodexReset)
+    XCTAssertFalse(legacy.notifyCodexResetCreditExpiry)
+    let legacyNotifications = try JSONDecoder().decode(
+      Preferences.self, from: data(#"{"notifications":true,"alerts":false}"#))
+    XCTAssertFalse(legacyNotifications.notifyLowQuota)
+    preferences.notificationTiming = .unfocused
+    preferences.notifyQuotaReset = true
+    preferences.notifyUpcomingCodexReset = true
+    preferences.notifyCodexResetCreditExpiry = true
+    preferences.notificationSound = true
+    preferences.popupAnimation = .off
+    let restoredNotifications = try JSONDecoder().decode(
+      Preferences.self, from: JSONEncoder().encode(preferences))
+    XCTAssertEqual(restoredNotifications.notificationTiming, .unfocused)
+    XCTAssertTrue(restoredNotifications.notifyQuotaReset)
+    XCTAssertTrue(restoredNotifications.notifyUpcomingCodexReset)
+    XCTAssertTrue(restoredNotifications.notifyCodexResetCreditExpiry)
+    XCTAssertTrue(restoredNotifications.notificationSound)
+    XCTAssertEqual(restoredNotifications.popupAnimation, .off)
     let oldMusicPreferences = try JSONDecoder().decode(
       Preferences.self, from: data(#"{"musicWaveStyle":"频谱波形","musicWaveEnabled":false}"#))
     XCTAssertEqual(oldMusicPreferences.musicWaveStyle, .off)

@@ -1,3 +1,25 @@
+## IsLandToken 0.6.3(1)
+
+### 中文
+
+- 灵动岛新增折线音频和花开刷新效果，优化短线音频，并支持分别选择弹窗动画关闭或弹出。
+- 新增通知设置页，可配置会话和每周额度阈值、用量节奏、登录过期、额度重置及 Codex 重置卡到期提醒。屏幕文字提醒从灵动岛下方浮出，可手动关闭。
+- Codex 卡片和提供商详情显示 Credits 余额、附加额度周期和工作区个人支出限额。支持显示 CodexBar 返回的预付余额。
+- 改善 Qoder 浏览器授权的进度和失败反馈，刷新失败时保留上次采集的额度。
+- 调整设置分组、方框选项和开关布局。在关于页底部开启调试后，可从侧栏预览文字提醒或使用演示数据。
+
+> 支持 Apple Silicon 和 macOS 14+。此版本采用临时签名，未进行 Apple 公证。
+
+### English
+
+- Add a polyline music visualizer, a flower bloom refresh effect, smoother short-line audio, and a setting to turn popup animation on or off.
+- Add a Notifications page with separate session and weekly thresholds, pace and sign-in alerts, quota reset notifications, and Codex reset credit expiry reminders. On-screen alerts slide down from the Island and can be dismissed.
+- Show Codex credit balances, additional quota windows, and workspace personal spending limits in popup and provider views. Display prepaid balances when reported by CodexBar.
+- Show progress and errors during Qoder browser authorization and keep the last successful quota reading when a refresh fails.
+- Refine settings groups, option tiles, and switch alignment. Enable Debug at the bottom of About to preview on-screen alerts or use demo data from the sidebar.
+
+> Supports Apple Silicon and macOS 14+. This build is ad hoc signed and has not been notarized by Apple.
+
 ## IsLandToken 0.6.2(1)
 
 ### 中文

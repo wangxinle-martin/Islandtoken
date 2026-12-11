@@ -63,6 +63,7 @@ struct HistoryView: View {
             Text(T("本地保留近 30 天的采样")).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button(T("导出 CSV")) { store.exportHistory() }
+              .settingsPointingHand()
           }
         }
       }
