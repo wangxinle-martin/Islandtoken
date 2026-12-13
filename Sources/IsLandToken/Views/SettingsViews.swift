@@ -91,7 +91,7 @@ struct IslandSettingsView: View {
         }
         Text(T("刷新时只能启用一种动画；发光闪烁只作用于灵动岛下方和两侧边框。")).font(.caption).foregroundStyle(.secondary)
       }
-      SettingsSection(title: T("音乐旋律动画")) {
+      SettingsSection(title: T("系统音频动画")) {
         LazyVGrid(columns: settingsTileColumns, spacing: 6) {
           ForEach(MusicWaveStyle.allCases) { style in
             TileChoice(selection: $store.preferences.musicWaveStyle, value: style) {
@@ -99,7 +99,7 @@ struct IslandSettingsView: View {
             }
           }
         }
-        Text(T("授权系统音频后，动画会随音乐的强弱和频段变化。开启系统「减少动态效果」时显示静态画面。")).font(.caption).foregroundStyle(.secondary)
+        Text(T("授权系统音频后，音乐、视频、通话等输出声音都会触发动画。静音时自动隐藏。此功能需要 macOS 14.2 或更新版本。")).font(.caption).foregroundStyle(.secondary)
       }
     }
   }

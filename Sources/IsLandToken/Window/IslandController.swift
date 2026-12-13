@@ -673,8 +673,8 @@ final class IslandController {
     }
     musicPlaybackTask = Task { @MainActor [weak self] in
       while !Task.isCancelled {
-        await self?.updateMusicPlayback()
-        do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+        let active = self?.updateMusicPlayback() ?? false
+        do { try await Task.sleep(for: .milliseconds(active ? 120 : 500)) } catch { return }
       }
     }
     reposition()
@@ -694,22 +694,10 @@ final class IslandController {
       DistributedNotificationCenter.default().removeObserver(observer)
     }
   }
-  private func updateMusicPlayback() async {
-    guard store.preferences.isIslandVisible, store.preferences.musicWaveStyle != .off, !locked else {
-      state.musicMeter.follow([])
-      if state.musicPlaying { state.musicPlaying = false }
-      return
-    }
-    let processes = await Task.detached(priority: .utility) {
-      MusicPlaybackMonitor.playingProcesses()
-    }.value
-    guard !Task.isCancelled, store.preferences.isIslandVisible,
-      store.preferences.musicWaveStyle != .off, !locked
-    else { return }
-
-    state.musicMeter.follow(
-      NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [] : processes.sorted())
-    let playing = !processes.isEmpty
+  private func updateMusicPlayback() -> Bool {
+    let enabled = store.preferences.isIslandVisible && store.preferences.musicWaveStyle != .off && !locked
+    state.musicMeter.setEnabled(enabled)
+    let playing = enabled && state.musicMeter.hasRecentAudio
     if state.musicPlaying != playing {
       if playing {
         state.randomMusicStyle = MusicWaveStyle.allCases.filter { $0 != .off && $0 != .random }
@@ -717,6 +705,7 @@ final class IslandController {
       }
       state.musicPlaying = playing
     }
+    return enabled
   }
 
   var notificationAnchor: (screen: NSScreen, centerX: CGFloat, bottomY: CGFloat)? {

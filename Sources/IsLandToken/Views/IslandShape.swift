@@ -503,7 +503,7 @@ struct IslandAudioWaveBackground: View {
     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { timeline in
       Canvas { context, size in
         let t = reduceMotion ? 1.4 : max(0, timeline.date.timeIntervalSince(startedAt))
-        let levels = reduceMotion ? nil : audioLevels()
+        let levels = reduceMotion ? nil : (audioLevels() ?? MusicWaveLevels(level: 0, bass: 0, midrange: 0, treble: 0))
         switch style {
         case .off, .random:
           break

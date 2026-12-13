@@ -412,7 +412,7 @@ private struct PopupRecentSamplesSection: View {
             Spacer(minLength: 12)
             Text(UserFacingText.time(sample.date))
               .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-              .frame(width: 38, alignment: .trailing)
+              .frame(width: 58, alignment: .trailing)
             Text(String(format: "%.0f%%", remaining ? 100 - sample.used : sample.used))
               .font(.caption.weight(.semibold)).monospacedDigit()
               .frame(width: 38, alignment: .trailing)

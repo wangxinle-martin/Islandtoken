@@ -1,3 +1,21 @@
+## IsLandToken 0.6.4(1)
+
+### 中文
+
+- 灵动岛音频动画现可响应音乐、视频、通话等系统声音，无声时自动隐藏。需要 macOS 14.2 或更高版本及系统音频权限。
+- 修复英文弹窗中额度标签显示为内部字段名的问题，加宽最近采样的时间列，避免上午和下午标记换行。
+- 中英文 README 新增对应语言的界面截图，介绍灵动岛布局、动画、提供商配置和通知设置。
+
+> 支持 Apple Silicon 和 macOS 14+。此版本采用临时签名，未进行 Apple 公证。
+
+### English
+
+- Island animations now respond to system audio from music, videos and calls and hide during silence. Requires macOS 14.2 or later and system audio permission.
+- Fix untranslated quota labels in the English popup and keep AM and PM on the same line as recent sample times.
+- Add matching English and Chinese screenshots and guides for Island layout, animations, providers and notifications.
+
+> Supports Apple Silicon and macOS 14+. This build is ad hoc signed and has not been notarized by Apple.
+
 ## IsLandToken 0.6.3(1)
 
 ### 中文

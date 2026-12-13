@@ -2,7 +2,7 @@ import CoreAudio
 import Foundation
 
 final class MusicAudioMeter {
-  private var processes: [AudioObjectID] = []
+  private var enabled = false
   private var tap: AudioObjectID = 0
   private var device: AudioObjectID = 0
   private var io: AudioDeviceIOProcID?
@@ -11,19 +11,19 @@ final class MusicAudioMeter {
 
   var levels: MusicWaveLevels? { samples.read() }
   var smoothedLevels: MusicWaveLevels? { samples.read(smoothed: true) }
+  var hasRecentAudio: Bool { samples.hasRecentAudio }
 
   // Only the controller's main actor changes the tap and its aggregate device.
-  func follow(_ playingProcesses: [AudioObjectID]) {
-    guard #available(macOS 14.2, *), playingProcesses != processes else { return }
-    stop()
-    processes = playingProcesses
-    guard !processes.isEmpty else { return }
+  func setEnabled(_ enabled: Bool) {
+    guard #available(macOS 14.2, *), enabled != self.enabled else { return }
+    self.enabled = enabled
+    guard enabled else { stop(); return }
 
-    let description = CATapDescription(monoMixdownOfProcesses: processes)
-    description.name = "IsLandToken Music Wave"
+    let description = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+    description.name = "IsLandToken System Audio"
     description.isPrivate = true
     description.muteBehavior = .unmuted
-    guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { return }
+    guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { stop(); return }
 
     var format = AudioStreamBasicDescription()
     var size = UInt32(MemoryLayout.size(ofValue: format))
@@ -80,6 +80,13 @@ private final class MusicAudioLevels {
   private var levels: MusicWaveLevels?
   private var smoothedLevels: MusicWaveLevels?
   private var updatedAt: UInt64 = 0
+  private var lastAudibleAt: UInt64?
+
+  var hasRecentAudio: Bool {
+    lock.withLock {
+      lastAudibleAt.map { DispatchTime.now().uptimeNanoseconds - $0 < 450_000_000 } ?? false
+    }
+  }
 
   func read(smoothed: Bool = false) -> MusicWaveLevels? {
     lock.withLock {
@@ -111,12 +118,14 @@ private final class MusicAudioLevels {
       midrange: smooth(current.midrange, toward: next.midrange),
       treble: smooth(current.treble, toward: next.treble))
     updatedAt = DispatchTime.now().uptimeNanoseconds
+    if next.level >= 0.004 { lastAudibleAt = updatedAt }
   }
 
   func clear() {
     lock.withLock {
       levels = nil
       smoothedLevels = nil
+      lastAudibleAt = nil
     }
   }
 }

@@ -1,5 +1,3 @@
-- Add a polyline music visualizer, a flower bloom refresh effect, smoother short-line audio, and a setting to turn popup animation on or off.
-- Add a Notifications page with separate session and weekly thresholds, pace and sign-in alerts, quota reset notifications, and Codex reset credit expiry reminders. On-screen alerts slide down from the Island and can be dismissed.
-- Show Codex credit balances, additional quota windows, and workspace personal spending limits in popup and provider views. Display prepaid balances when reported by CodexBar.
-- Show progress and errors during Qoder browser authorization and keep the last successful quota reading when a refresh fails.
-- Refine settings groups, option tiles, and switch alignment. Enable Debug at the bottom of About to preview on-screen alerts or use demo data from the sidebar.
+- Island animations now respond to system audio from music, videos and calls and hide during silence. Requires macOS 14.2 or later and system audio permission.
+- Fix untranslated quota labels in the English popup and keep AM and PM on the same line as recent sample times.
+- Add matching English and Chinese screenshots and guides for Island layout, animations, providers and notifications.

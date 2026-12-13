@@ -119,12 +119,12 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "工作区个人支出限额": "Workspace Personal Spending Limit",
       "%@ 剩余": "%@ remaining", "刻度 %@": "Scale %@",
       "花开": "Bloom",
-      "音乐旋律动画": "Music Animation",
+      "系统音频动画": "System Audio Animation",
       "条形音频": "Audio Bars",
       "短线音频": "Audio Lines",
       "音符跳动": "Bouncing Notes",
       "折线音频": "Audio Polyline",
-      "授权系统音频后，动画会随音乐的强弱和频段变化。开启系统「减少动态效果」时显示静态画面。": "With system audio permission, the animation responds to the music’s loudness and frequency bands. Reduce Motion shows a static frame.",
+      "授权系统音频后，音乐、视频、通话等输出声音都会触发动画。静音时自动隐藏。此功能需要 macOS 14.2 或更新版本。": "With system audio permission, music, videos, calls and other audio output trigger the animation. It hides during silence. Requires macOS 14.2 or later.",
       "系统通知": "System Notifications", "额度重置时播放全屏彩带": "Play Full-screen Confetti on Quota Reset",
       "预览全屏彩带": "Preview Full-screen Confetti", "IsLandToken": "IsLandToken", "版本 %@ · macOS 14+": "Version %@ · macOS 14+",
       "GitHub 项目 ↗": "GitHub Project ↗", "检查更新": "Check for Updates", "检查中…": "Checking…",
@@ -294,7 +294,11 @@ func L(_ key: String, _ arguments: CVarArg...) -> String {
       "Pace: %@ · %@": "进度：%@ · %@", "Pace: %@": "进度：%@", "%@ %@": "%@ %@", "%@ · %@": "%@ · %@",
     ][key] ?? key
   if UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue {
-    return arguments.isEmpty ? key : String(format: key, arguments: arguments)
+    let format = [
+      "usage_percent_suffix_left": "left", "usage_percent_suffix_used": "used",
+      "quota_warnings_title": "Quota alerts", "weekly_progress_work_days_title": "Workday markers",
+    ][key] ?? key
+    return arguments.isEmpty ? format : String(format: format, arguments: arguments)
   }
   return arguments.isEmpty ? translated : String(format: translated, arguments: arguments)
 }
