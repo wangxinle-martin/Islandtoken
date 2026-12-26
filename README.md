@@ -12,7 +12,7 @@
 ![Local first](https://img.shields.io/badge/data%20collection-local--first-30B7A3)
 ![Privacy](https://img.shields.io/badge/privacy-no%20telemetry-30B7A3)
 ![Security](https://img.shields.io/badge/credentials-local%20sign--in%20state-30B7A3)
-![Providers](https://img.shields.io/badge/providers-116-7B61FF)
+![Providers](https://img.shields.io/badge/providers-120-7B61FF)
 
 [English](README.md) · [中文](README-zh.md)
 
@@ -22,7 +22,7 @@ Check how much AI quota you have left and when it resets, without leaving your e
 
 ## Core features
 
-- **Monitor multiple providers.** Choose from 116 entries, including Codex, Claude, Antigravity, Gemini, Cursor and GitHub Copilot. Check session and weekly allowances, reset times and the last successful refresh.
+- **Monitor multiple providers.** Choose from 120 entries, including Codex, Claude, Antigravity, Gemini, Grok Build (Cursor) and GitHub Copilot. Check session and weekly allowances, reset times and the last successful refresh.
 - **Review usage.** Explore daily trends, export up to 30 days of local readings as CSV and review token counts and estimated costs when available.
 - **Control refreshes.** Refresh manually, on a schedule, on wake or based on activity. If a request fails, the app keeps the last successful reading and flags stale data.
 - **Get alerts.** Choose reminders for expired sign-ins, low quota, exhaustion, recovery and resets.
@@ -57,7 +57,7 @@ Scroll down in **Settings → Island**. You can show used or remaining quota and
 
 ![Quota and reset display options, nine refresh effects and four system audio styles](docs/images/island-animations-en.png)
 
-**Refresh Animation** plays one effect while quotas update. Choose Digit Flip, Meteor, Glow, Sparkle, Radar, Pixels, Waves, Data Rain or Bloom. Glow lights only the sides and bottom edge. Bloom opens three to five pastel flowers at different times, positions and sizes.
+**Refresh Animation** plays one effect while quotas update. Native Animation flips numbers, spins a highlight around rings and sweeps across bars, segments and trends. Other effects include Meteor, Glow, Sparkle, Radar, Pixels, Waves, Data Rain or Bloom. Glow lights only the sides and bottom edge. Bloom opens three to five pastel flowers at different times, positions and sizes.
 
 **System Audio Animation** requires macOS 14.2 or later and permission to capture system audio. Music, videos, calls and other audible output can trigger it. The animation hides during silence.
 
@@ -82,7 +82,7 @@ Enable system notifications and choose when to receive them. Set separate warnin
 
 ## Data sources and privacy
 
-IsLandToken first tries existing local sign-ins for Codex and Claude. If direct collection fails or another provider requires an adapter, it can use an installed or bundled CodexBar collector. Each provider requires its own configuration. Missing values appear as `—`.
+IsLandToken uses the configured CodexBar CLI, then the bundled CLI, then an installed CLI. Codex and Claude use direct collection only when no CLI is available. Each provider requires its own configuration. Missing values appear as `—`.
 
 - Settings use the `com.wangxinle.IsLandToken` UserDefaults domain. The app stores `readings.json` and `history.json` in `~/Library/Application Support/IsLandToken/`.
 - Cached readings may include the account email. IsLandToken sends no telemetry and does not archive access tokens, raw API responses, conversations or audio.
@@ -94,7 +94,7 @@ macOS 14+ and Swift 6.0+ Command Line Tools are sufficient. Full Xcode enables t
 
 ```sh
 ./script/build_and_run.sh              # build and launch
-./script/build_and_run.sh --build-only # create dist/IsLandToken.app
+./script/build_and_run.sh --build-only # create a release-configuration dist/IsLandToken.app
 ./script/build_and_run.sh --verify     # launch and check responsiveness
 ./script/build_and_run.sh --demo       # launch clearly labelled demo data
 ./script/test.sh                       # XCTest when available, then regressions

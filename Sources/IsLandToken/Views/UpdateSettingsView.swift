@@ -24,7 +24,7 @@ struct UpdateSettingsView: View {
       }
       if let release = updater.available {
         if let notes = release.body, !notes.isEmpty {
-          Text(UserFacingText.releaseNotes(notes)).font(.caption).textSelection(.enabled)
+          UpdateReleaseNotes(notes: notes)
         }
         HStack {
           Link(T("查看发布说明"), destination: release.html_url)
@@ -44,7 +44,7 @@ struct UpdateSettingsView: View {
           }
         }
         if updater.installing {
-          UpdateInstallationProgressView(updater: updater)
+          UpdateInstallationProgressView(message: updater.installMessage, progress: updater.installProgress)
         } else if let installMessage = updater.installMessage {
           Text(UserFacingText.value(installMessage)).font(.caption)
             .foregroundStyle(updater.installMessageIsFailure ? .red : .secondary)
@@ -54,6 +54,14 @@ struct UpdateSettingsView: View {
       }
     }
     .id(interfaceLanguage)
+  }
+}
+
+private struct UpdateReleaseNotes: View {
+  let notes: String
+
+  var body: some View {
+    Text(UserFacingText.releaseNotes(notes)).font(.caption).textSelection(.enabled)
   }
 }
 
@@ -69,7 +77,7 @@ struct UpdateNoticeView: View {
       Text(T("当前版本 %@，可自动下载、安装并重启应用。", AppUpdater.displayVersion))
         .font(.callout).foregroundStyle(.secondary)
       if updater.installing {
-        UpdateInstallationProgressView(updater: updater)
+        UpdateInstallationProgressView(message: updater.installMessage, progress: updater.installProgress)
       } else if let installMessage = updater.installMessage {
         Text(UserFacingText.value(installMessage)).font(.caption)
           .foregroundStyle(updater.installMessageIsFailure ? .red : .secondary)
@@ -101,33 +109,28 @@ struct UpdateNoticeView: View {
 }
 
 private struct UpdateInstallationProgressView: View {
-  @ObservedObject var updater: AppUpdater
+  let message: String?
+  let progress: Double?
 
   var body: some View {
+    let percentage = progress.map { "\(Int($0 * 100))%" }
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
-        Text(updater.installMessage.map { UserFacingText.value($0) } ?? T("正在准备更新…"))
+        Text(message.map { UserFacingText.value($0) } ?? T("正在准备更新…"))
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 8)
-        if let progress = updater.installProgress {
-          Text("\(Int(progress * 100))%")
+        if let percentage {
+          Text(percentage)
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
       }
-      if let progress = updater.installProgress {
-        ProgressView(value: progress, total: 1)
-          .progressViewStyle(.linear)
-          .accessibilityLabel(T("更新进度"))
-          .accessibilityValue("\(Int(progress * 100))%")
-      } else {
-        ProgressView()
-          .progressViewStyle(.linear)
-          .accessibilityLabel(T("更新进度"))
-          .accessibilityValue(T("正在处理"))
-      }
+      ProgressView(value: progress, total: 1)
+        .progressViewStyle(.linear)
+        .accessibilityLabel(T("更新进度"))
+        .accessibilityValue(percentage ?? T("正在处理"))
     }
   }
 }

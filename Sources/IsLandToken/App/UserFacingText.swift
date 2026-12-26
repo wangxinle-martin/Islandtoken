@@ -6,9 +6,9 @@ import Foundation
 /// cached readings and preferences do not change when the interface language
 /// changes. This adapter belongs at the presentation boundary instead.
 enum UserFacingText {
-  private static var isEnglish: Bool {
-    UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-  }
+  private static var isEnglish: Bool { InterfaceLanguage.current.isEnglish }
+  private enum DateLabel: String { case dateTime, time, reset, resetCredit }
+  private static let dateFormatters = NSCache<NSString, DateFormatter>()
 
   static func value(_ text: String) -> String {
     let direct = T(text)
@@ -135,11 +135,19 @@ enum UserFacingText {
   }
 
   static func dateTime(_ date: Date) -> String {
-    formattedDate(date, dateStyle: .medium, timeStyle: .short)
+    formattedDate(date, as: .dateTime)
   }
 
   static func time(_ date: Date) -> String {
-    formattedDate(date, dateStyle: .none, timeStyle: .short)
+    formattedDate(date, as: .time)
+  }
+
+  static func resetTime(_ date: Date) -> String {
+    formattedDate(date, as: .reset)
+  }
+
+  static func resetCreditTime(_ date: Date) -> String {
+    formattedDate(date, as: .resetCredit)
   }
 
   private static func localizedSourceDetail(_ detail: String) -> String {
@@ -151,15 +159,29 @@ enum UserFacingText {
     }
   }
 
-  private static func formattedDate(
-    _ date: Date, dateStyle: DateFormatter.Style, timeStyle: DateFormatter.Style
-  ) -> String {
+  private static func formattedDate(_ date: Date, as label: DateLabel) -> String {
+    let language = InterfaceLanguage.current
+    let zone = TimeZone.current
+    let key = "\(language.rawValue)/\(label.rawValue)/\(zone.identifier)" as NSString
+    if let formatter = dateFormatters.object(forKey: key) {
+      return formatter.string(from: date)
+    }
+
+    // Configure once before sharing. Language and time zone can change while the app runs.
     let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: isEnglish ? "en_US" : "zh_CN")
+    formatter.locale = Locale(identifier: language.isEnglish ? "en_US" : "zh_CN")
     formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.timeZone = .current
-    formatter.dateStyle = dateStyle
-    formatter.timeStyle = timeStyle
+    formatter.timeZone = zone
+    switch label {
+    case .dateTime, .time:
+      formatter.dateStyle = label == .dateTime ? .medium : .none
+      formatter.timeStyle = .short
+    case .reset:
+      formatter.dateFormat = language.isEnglish ? "MMM d, HH:mm" : "'重置于 'MM月dd日 HH:mm"
+    case .resetCredit:
+      formatter.dateFormat = language.isEnglish ? "MMM d, HH:mm" : "MM月dd日 HH:mm"
+    }
+    dateFormatters.setObject(formatter, forKey: key)
     return formatter.string(from: date)
   }
 

@@ -17,6 +17,8 @@ enum LocalizationRegression {
     precondition(T("显示") == "Show")
     precondition(T("隐藏") == "Hide")
     precondition(T("预览") == "Preview")
+    precondition(T("使用默认数据预览样式") == "Preview with Default Data")
+    precondition(UserFacingText.source("默认数据") == "Default data")
     precondition(T("展开") == "Expand")
     precondition(T("收缩") == "Collapse")
     precondition(T("刷新") == "Refresh")
@@ -55,8 +57,14 @@ enum LocalizationRegression {
     precondition(
       UserFacingText.releaseNotes("## IsLandToken 0.4.4\n\n### 中文\n\n- 中文说明\n\n### English\n\n- English notes")
         == "- English notes")
-    let englishDate = UserFacingText.dateTime(Date(timeIntervalSince1970: 1_700_000_000))
+    let date = Calendar(identifier: .gregorian).date(
+      from: DateComponents(year: 2026, month: 12, day: 17, hour: 14, minute: 35))!
+    let englishDate = UserFacingText.dateTime(date)
     precondition(!englishDate.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) })
+    let englishReset = UserFacingText.resetTime(date)
+    precondition(englishReset == UserFacingText.resetCreditTime(date))
+    precondition(englishReset.hasPrefix("Dec 17, "))
+    precondition(L("usage_percent_suffix_left") == "left")
     print("PASS English toolbar and runtime localization")
 
     defaults.set(InterfaceLanguage.chinese.rawValue, forKey: "interfaceLanguage")
@@ -73,6 +81,14 @@ enum LocalizationRegression {
     precondition(
       UserFacingText.releaseNotes("## IsLandToken 0.4.4\n\n### 中文\n\n- 中文说明\n\n### English\n\n- English notes")
         == "- 中文说明")
+    precondition(L("usage_percent_suffix_left") == "剩余")
+    precondition(UserFacingText.dateTime(date) != englishDate)
+    let chineseCreditTime = UserFacingText.resetCreditTime(date)
+    precondition(chineseCreditTime.hasPrefix("12月17日 "))
+    precondition(UserFacingText.resetTime(date) == "重置于 " + chineseCreditTime)
+    defaults.set(InterfaceLanguage.english.rawValue, forKey: "interfaceLanguage")
+    precondition(UserFacingText.resetTime(date) == englishReset)
+    precondition(UserFacingText.dateTime(date) == englishDate)
     print("PASS Chinese toolbar and runtime localization")
   }
 }

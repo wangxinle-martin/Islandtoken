@@ -2,6 +2,21 @@
 import IslandCore
 import SwiftUI
 
+struct CopilotCreditsRow: View {
+  let credits: UsageReading.CopilotCredits
+
+  var body: some View {
+    LabeledContent(T("已用额度")) {
+      VStack(alignment: .trailing, spacing: 3) {
+        Text(credits.caption).monospacedDigit()
+        if let reset = credits.reset {
+          Text(reset).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+}
+
 struct CodexCreditBalanceContent: View {
   let balance: Double
   let tint: Color
@@ -12,18 +27,21 @@ struct CodexCreditBalanceContent: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let scale = self.scale
+    let formattedBalance = balance.formatted()
+    let balanceLabel = T("余额：%@", formattedBalance)
+    VStack(alignment: .leading, spacing: 5) {
       Text(T("额度")).font(.body.weight(.medium))
       ProgressView(value: max(0, balance), total: scale)
         .tint(tint)
         .accessibilityLabel(T("额度"))
-        .accessibilityValue(T("余额：%@", balance.formatted()))
+        .accessibilityValue(balanceLabel)
       LabeledContent(
-        T("%@ 剩余", balance.formatted()),
+        T("%@ 剩余", formattedBalance),
         value: T("刻度 %@", scale.formatted(.number.notation(.compactName))))
         .font(.caption)
       Divider()
-      LabeledContent(T("额外用量"), value: T("余额：%@", balance.formatted()))
+      LabeledContent(T("额外用量"), value: balanceLabel)
         .font(.body.weight(.medium))
     }
   }
@@ -55,14 +73,9 @@ struct CodexResetCreditsPresentation: Equatable {
     } else {
       return nil
     }
-    let formatter = DateFormatter()
-    formatter.locale = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-      ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
-    formatter.dateFormat = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-      ? "MMM d, HH:mm" : "MM月dd日 HH:mm"
     text = T("%d 次可用", count)
     items = expiries.map {
-      let expiry = $0.map { formatter.string(from: $0) } ?? T("无到期时间")
+      let expiry = $0.map(UserFacingText.resetCreditTime) ?? T("无到期时间")
       return .init(expiryText: expiry, compactExpiryText: expiry)
     }
   }
@@ -93,7 +106,7 @@ struct CodexResetCreditsContent: View {
   @Environment(\.menuItemHighlighted) private var isHighlighted
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: 3) {
       Text(L("Limit Reset Credits"))
         .font(.body)
         .fontWeight(.medium)

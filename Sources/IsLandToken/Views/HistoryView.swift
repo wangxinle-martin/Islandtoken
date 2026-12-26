@@ -86,10 +86,12 @@ struct HistoryView: View {
             Text(UserFacingText.value(error)).font(.caption).foregroundStyle(.orange)
           }
           if let daily = cost?.daily, !daily.isEmpty {
+            let dateLabel = T("日期")
+            let color = store.preferences.providerColor(provider).opacity(0.75)
             Chart(daily.suffix(30)) { day in
               if let tokens = day.totalTokens {
-                BarMark(x: .value(T("日期"), day.date), y: .value("Token", tokens)).foregroundStyle(
-                  store.preferences.providerColor(provider).opacity(0.75))
+                BarMark(x: .value(dateLabel, day.date), y: .value("Token", tokens))
+                  .foregroundStyle(color)
               }
             }.chartXAxis(.hidden).frame(height: 85)
           }
@@ -143,15 +145,18 @@ struct HistoryView: View {
         ).frame(height: 190)
       } else {
         let color = store.preferences.providerColor(provider)
+        let fill = LinearGradient(
+          colors: [color.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
+        let remaining = store.preferences.remaining
+        let timeLabel = T("时间")
+        let quotaLabel = T("额度 %")
         Chart(data) { sample in
-          let x = PlottableValue.value(T("时间"), sample.date)
-          let y = PlottableValue.value(
-            T("额度 %"), store.preferences.remaining ? 100 - sample.used : sample.used)
+          let x = PlottableValue.value(timeLabel, sample.date)
+          let y = PlottableValue.value(quotaLabel, remaining ? 100 - sample.used : sample.used)
           if data.count == 1 {
             PointMark(x: x, y: y).foregroundStyle(color)
           } else {
-            AreaMark(x: x, y: y).foregroundStyle(
-              LinearGradient(colors: [color.opacity(0.25), .clear], startPoint: .top, endPoint: .bottom))
+            AreaMark(x: x, y: y).foregroundStyle(fill)
             LineMark(x: x, y: y).foregroundStyle(color)
           }
         }

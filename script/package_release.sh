@@ -9,6 +9,7 @@ APP="$ROOT_DIR/dist/IsLandToken.app"
 python3 "$ROOT_DIR/script/check_localization.py"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" == "$VERSION" ]] || { echo 'Rebuild app for current VERSION'; exit 1; }
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Contents/Info.plist")" == "$BUILD_NUMBER" ]] || { echo 'Rebuild app for current BUILD_NUMBER'; exit 1; }
+[[ "$(/usr/libexec/PlistBuddy -c 'Print IsLandTokenBuildConfiguration' "$APP/Contents/Info.plist" 2>/dev/null)" == release ]] || { echo 'Rebuild app with script/build_and_run.sh --build-only for a release configuration'; exit 1; }
 codesign --verify --deep --strict "$APP"
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT

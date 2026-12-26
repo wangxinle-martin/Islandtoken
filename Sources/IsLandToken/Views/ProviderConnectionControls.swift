@@ -13,7 +13,7 @@ struct ProviderConnectionControls: View {
   @State private var operation: Task<Void, Never>?
   @State private var loginEvent: ProviderConnection.LoginEvent?
 
-  private var cli: String? { UsageService.providerCLI(provider, custom: store.preferences.cliPath) }
+  private var cli: String? { UsageService.resolveCLI(custom: store.preferences.cliPath) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -30,6 +30,9 @@ struct ProviderConnectionControls: View {
           }
         } else if operation != nil {
           ProgressView().controlSize(.small)
+          if provider == .copilot {
+            Button(T("取消登录")) { operation?.cancel() }
+          }
         }
       } else if !loaded {
         ProgressView().controlSize(.small)
@@ -69,22 +72,30 @@ struct ProviderConnectionControls: View {
         }
       }
       if mode == "auto" {
-        Button(T("授权浏览器并刷新")) {
-          operation = Task {
-            defer { operation = nil }
-            await store.refreshProvider(provider, authorizeBrowserCookies: true)
-          }
-        }
-        .settingsPointingHand()
-        .disabled(store.refreshing)
+        KeychainRetryButton(store: store, provider: provider, title: T("授权浏览器并刷新"))
       }
     }
     if provider == .copilot, capabilities.loginCommand != nil {
       Button(T("登录 GitHub")) {
-        perform(cli) {
+        perform(cli, githubLogin: true) {
+          status = "正在请求 GitHub 设备码…"
           try await ProviderConnection.loginCopilot(cli: cli) { event in
-            await MainActor.run { loginEvent = event }
+            await MainActor.run {
+              guard !Task.isCancelled, loginEvent == nil, let url = event.verificationURI,
+                let code = event.userCode, !code.isEmpty else { return }
+              loginEvent = event
+              let clipboard = NSPasteboard.general
+              clipboard.prepareForNewContents(with: .currentHostOnly)
+              status = clipboard.setString(code, forType: .string)
+                ? "设备码已复制，请在 GitHub 授权页粘贴。"
+                : "请在 GitHub 授权页输入上方设备码，完成后将自动刷新。"
+              if url.host?.lowercased() == "github.com", url.path == "/login/device" {
+                NSWorkspace.shared.open(url)
+              }
+            }
           }
+          loginEvent = nil
+          status = "GitHub 已授权。"
         }
       }
       .settingsPointingHand()
@@ -174,7 +185,7 @@ struct ProviderConnectionControls: View {
     }
   }
 
-  private func perform(_ cli: String, action: @escaping @MainActor () async throws -> Void) {
+  private func perform(_ cli: String, githubLogin: Bool = false, action: @escaping @MainActor () async throws -> Void) {
     operation = Task {
       status = nil
       defer {
@@ -183,6 +194,11 @@ struct ProviderConnectionControls: View {
       }
       do {
         try await action()
+        if githubLogin {
+          configuration = (try? await ProviderConnection.configuration(for: provider, cli: cli)) ?? configuration
+          await store.refreshProvider(provider)
+          return
+        }
         configuration = try await ProviderConnection.configuration(for: provider, cli: cli)
         status = "连接设置已保存。"
         await store.refreshProvider(provider)

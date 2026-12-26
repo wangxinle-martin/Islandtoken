@@ -40,19 +40,32 @@ struct IslandShape: Shape {
   }
 
   func path(in rect: CGRect) -> Path {
-    let shoulder = min(12.0, rect.height / 3)
-    let bottom = min(12.0 + 12.0 * expansionProgress, (rect.height - shoulder) / 2)
+    outline(in: rect, closed: true)
+  }
+
+  func edgeInsets(for height: CGFloat) -> (shoulder: CGFloat, bottom: CGFloat) {
+    let shoulder = min(12, height / 3)
+    return (shoulder, min(12 + 12 * expansionProgress, (height - shoulder) / 2))
+  }
+
+  fileprivate func outline(in rect: CGRect, closed: Bool) -> Path {
+    let (shoulder, bottom) = edgeInsets(for: rect.height)
     let left = rect.minX + shoulder
     let right = rect.maxX - shoulder
     let top = rect.minY
     let base = rect.maxY
     let k = 0.5522847498
     var p = Path()
-    p.move(to: CGPoint(x: rect.minX, y: top))
-    p.addLine(to: CGPoint(x: rect.maxX, y: top))
-    if notchAttachment == .trailing {
-      p.addLine(to: CGPoint(x: rect.maxX, y: base - bottom))
+    if closed {
+      p.move(to: CGPoint(x: rect.minX, y: top))
+      p.addLine(to: CGPoint(x: rect.maxX, y: top))
+      if notchAttachment == .trailing {
+        p.addLine(to: CGPoint(x: rect.maxX, y: base - bottom))
+      }
     } else {
+      p.move(to: CGPoint(x: rect.maxX, y: notchAttachment == .trailing ? base - bottom : top))
+    }
+    if notchAttachment != .trailing {
       p.addCurve(
         to: CGPoint(x: right, y: top + shoulder),
         control1: CGPoint(x: rect.maxX - shoulder * k, y: top),
@@ -62,27 +75,25 @@ struct IslandShape: Shape {
     p.addQuadCurve(to: CGPoint(x: right - bottom, y: base), control: CGPoint(x: right, y: base))
     p.addLine(to: CGPoint(x: left + bottom, y: base))
     p.addQuadCurve(to: CGPoint(x: left, y: base - bottom), control: CGPoint(x: left, y: base))
-    if notchAttachment == .leading {
-      p.addLine(to: CGPoint(x: rect.minX, y: top))
-    } else {
+    if notchAttachment != .leading {
       p.addLine(to: CGPoint(x: left, y: top + shoulder))
       p.addCurve(
         to: CGPoint(x: rect.minX, y: top), control1: CGPoint(x: left, y: top + shoulder * (1 - k)),
         control2: CGPoint(x: rect.minX + shoulder * k, y: top))
+    } else if closed {
+      p.addLine(to: CGPoint(x: rect.minX, y: top))
     }
-    p.closeSubpath()
+    if closed { p.closeSubpath() }
     return p
   }
 }
 
 /// Open outline: never draws the horizontal edge that meets the physical notch.
 struct IslandLowerEdge: Shape {
-  var expansionProgress: CGFloat
-  var notchAttachment: IslandNotchAttachment = .none
+  private var island: IslandShape
 
   init(expansionProgress: CGFloat, notchAttachment: IslandNotchAttachment = .none) {
-    self.expansionProgress = min(1, max(0, expansionProgress))
-    self.notchAttachment = notchAttachment
+    island = IslandShape(expansionProgress: expansionProgress, notchAttachment: notchAttachment)
   }
 
   init(expanded: Bool, notchAttachment: IslandNotchAttachment = .none) {
@@ -90,41 +101,24 @@ struct IslandLowerEdge: Shape {
   }
 
   var animatableData: CGFloat {
-    get { expansionProgress }
-    set { expansionProgress = newValue }
+    get { island.animatableData }
+    set { island.animatableData = newValue }
   }
 
   func path(in rect: CGRect) -> Path {
-    let shoulder = min(12.0, rect.height / 3)
-    let bottom = min(12.0 + 12.0 * expansionProgress, (rect.height - shoulder) / 2)
-    let left = rect.minX + shoulder
-    let right = rect.maxX - shoulder
-    let k = 0.5522847498
-    var p = Path()
-    if notchAttachment == .trailing {
-      p.move(to: CGPoint(x: rect.maxX, y: rect.maxY - bottom))
-    } else {
-      p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-      p.addCurve(
-        to: CGPoint(x: right, y: rect.minY + shoulder),
-        control1: CGPoint(x: rect.maxX - shoulder * k, y: rect.minY),
-        control2: CGPoint(x: right, y: rect.minY + shoulder * (1 - k)))
-      p.addLine(to: CGPoint(x: right, y: rect.maxY - bottom))
-    }
-    p.addQuadCurve(
-      to: CGPoint(x: right - bottom, y: rect.maxY), control: CGPoint(x: right, y: rect.maxY))
-    p.addLine(to: CGPoint(x: left + bottom, y: rect.maxY))
-    p.addQuadCurve(
-      to: CGPoint(x: left, y: rect.maxY - bottom), control: CGPoint(x: left, y: rect.maxY))
-    if notchAttachment != .leading {
-      p.addLine(to: CGPoint(x: left, y: rect.minY + shoulder))
-      p.addCurve(
-        to: CGPoint(x: rect.minX, y: rect.minY),
-        control1: CGPoint(x: left, y: rect.minY + shoulder * (1 - k)),
-        control2: CGPoint(x: rect.minX + shoulder * k, y: rect.minY))
-    }
-    return p
+    island.outline(in: rect, closed: false)
   }
+}
+
+enum IslandHeadlineMetrics {
+  static let height: CGFloat = 20
+  static let itemSpacing: CGFloat = 4
+  static let barWidth: CGFloat = 28
+  static let segmentsWidth: CGFloat = 36
+  static let trendWidth: CGFloat = 30
+  static let statusDotSize: CGFloat = 3
+  static let fontSize: CGFloat = 12
+  static let font = Font.system(size: fontSize, weight: .semibold, design: .rounded).monospacedDigit()
 }
 
 struct DigitFlipText: View {
@@ -153,9 +147,9 @@ struct DigitFlipText: View {
       }
       if showsPercentSign { Text("%") }
     }
-    .font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+    .font(IslandHeadlineMetrics.font)
     .foregroundStyle(color)
-    .frame(height: 20)
+    .frame(height: IslandHeadlineMetrics.height)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(text + (showsPercentSign ? "%" : ""))
   }
@@ -167,26 +161,15 @@ private struct RollingDigit: View {
   let active: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var startedAt = Date()
-  @State private var running = false
-  @State private var settlingAt: Date?
-  @State private var settleStart = 0.0
-  @State private var settleTarget = 0.0
-  @State private var settleDuration = 1.0
   private var speed: Double { 32 + Double(index % 4) * 4 }
-
-  private func position(at date: Date) -> Double {
-    guard let settlingAt else { return max(0, date.timeIntervalSince(startedAt)) * speed }
-    let progress = min(1, max(0, date.timeIntervalSince(settlingAt) / settleDuration))
-    return settleStart + (settleTarget - settleStart) * (1 - pow(1 - progress, 3))
-  }
 
   var body: some View {
     Text(String(digit)).hidden()
       .overlay {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !running || reduceMotion)) {
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !active || reduceMotion)) {
           timeline in
-          if running && !reduceMotion {
-            let position = position(at: timeline.date)
+          if active && !reduceMotion {
+            let position = max(0, timeline.date.timeIntervalSince(startedAt)) * speed
             let center = Int(floor(position))
             ZStack {
               ForEach(-2...2, id: \.self) { offset in
@@ -209,41 +192,9 @@ private struct RollingDigit: View {
           }
         }
       }
-      .onAppear { if active { start() } }
-      .onChange(of: active) { _, value in
-        if value { start() } else { settle() }
+      .onChange(of: active, initial: true) { _, value in
+        if value { startedAt = Date() }
       }
-
-      .onChange(of: digit) { _, _ in
-        if running && !active { settle() }
-      }
-      .onChange(of: reduceMotion) { _, value in if value { running = false } }
-      .task(id: settlingAt) {
-        guard settlingAt != nil else { return }
-        do { try await Task.sleep(for: .seconds(settleDuration)) } catch { return }
-        guard !active else { return }
-        running = false
-      }
-
-  }
-
-  private func start() {
-    guard !reduceMotion else { return }
-    startedAt = Date()
-    settlingAt = nil
-    running = true
-  }
-
-  private func settle() {
-    guard running, !reduceMotion else { return }
-    let now = Date()
-    let current = position(at: now)
-    // Continue forward to the actual digit, matching the cruise speed before easing out.
-    let target = ceil((current + speed * 0.3 - Double(digit)) / 10) * 10 + Double(digit)
-    settleStart = current
-    settleTarget = target
-    settleDuration = 3 * (target - current) / speed
-    settlingAt = now
   }
 }
 
@@ -422,16 +373,23 @@ struct IslandRefreshEffects: View {
           }
         case .rain:
           let columns = max(1, Int(w / 18))
+          // All columns share the same two glyphs at four opacity levels.
+          let digits = (0..<4).map { row in
+            let color = Color.green.opacity(0.42 - Double(row) * 0.08)
+            return (0...1).map { digit in
+              context.resolve(Text(String(digit)).font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(color))
+            }
+          }
+          let tick = Int(t * 8)
           for i in 0..<columns {
             let p = (t * (0.65 + Double(i % 5) * 0.08) + Double(i) * 0.37).truncatingRemainder(
               dividingBy: 1)
+            let x = CGFloat(i) * 18 + 9
             for j in 0..<4 {
               let y = CGFloat(p) * (h + 45) - CGFloat(j * 11)
-              let value = (Int(t * 8) + i * 7 + j) % 2
-              context.draw(
-                Text(String(value)).font(.system(size: 9, design: .monospaced))
-                  .foregroundStyle(Color.green.opacity(0.42 - Double(j) * 0.08)),
-                at: CGPoint(x: CGFloat(i) * 18 + 9, y: y))
+              let value = (tick + i * 7 + j) % 2
+              context.draw(digits[j][value], at: CGPoint(x: x, y: y))
             }
           }
         case .bloom:
@@ -507,7 +465,7 @@ struct IslandAudioWaveBackground: View {
         switch style {
         case .off, .random:
           break
-        case .bars, .shortLines, .polyline:
+        case .bars, .reflectedBars, .shortLines, .reflectedLines, .polyline:
           renderBands(context, size: size, time: t, levels: levels)
         case .bouncingNotes:
           renderNotes(context, size: size, time: t, levels: levels)
@@ -558,8 +516,9 @@ struct IslandAudioWaveBackground: View {
   private func renderBands(
     _ context: GraphicsContext, size: CGSize, time: Double, levels: MusicWaveLevels?
   ) {
-    let inset: CGFloat = 4
-    let isShortLines = style == .shortLines
+    let isReflected = style == .reflectedLines || style == .reflectedBars
+    let inset: CGFloat = isReflected ? 0 : 4
+    let isShortLines = style == .shortLines || style == .reflectedLines
     let lineGap = 1 / displayScale
     let groupGap: CGFloat = isShortLines ? 0 : 6
     let availableWidth = size.width - 2 * (inset + groupGap)
@@ -580,8 +539,13 @@ struct IslandAudioWaveBackground: View {
     guard !isShortLines || spacing > lineGap else { return }
     let width = min(4, spacing * 0.6)
     let baseline = size.height
-    let maxHeight = size.height * 0.64
-    let minHeight: CGFloat = 2
+    let maxHeight: CGFloat =
+      switch style {
+      case .reflectedLines: min(9, size.height * 0.3)
+      case .reflectedBars: min(12, size.height * 0.36)
+      default: size.height * 0.64
+      }
+    let minHeight: CGFloat = isReflected ? 1.25 : 2
 
     for (band, energy) in bandLevels.enumerated() {
       let groupStart = inset + CGFloat(band) * (groupWidth + groupGap)
@@ -600,7 +564,7 @@ struct IslandAudioWaveBackground: View {
         let strength = energy * motion
         let height = minHeight + (maxHeight - minHeight) * strength
         let x = groupStart + spacing * (CGFloat(index) + 0.5)
-        let topY = baseline - height
+        let topY = isReflected ? height : baseline - height
 
         if isShortLines {
           let halfLength = (spacing - lineGap) / 2
@@ -611,6 +575,14 @@ struct IslandAudioWaveBackground: View {
           let bottomFade = min(1, strength / 0.14)
           let opacity = 0.52 * bottomFade * (1 - 0.65 * height / maxHeight)
           context.stroke(segment, with: .color(.white.opacity(opacity)), lineWidth: 1.25)
+        } else if style == .reflectedBars {
+          let bottomFade = min(1, strength / 0.14)
+          let baseColor = Color.white.opacity((0.22 + strength * 0.30) * bottomFade)
+          let shading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [baseColor, .clear]),
+            startPoint: CGPoint(x: x, y: 0), endPoint: CGPoint(x: x, y: height))
+          let rect = CGRect(x: x - width / 2, y: 0, width: width, height: height)
+          context.fill(Path(roundedRect: rect, cornerRadius: 0.65), with: shading)
         } else {
           let baseColor = Color.white.opacity(0.16 + strength * 0.24)
           let shading = GraphicsContext.Shading.linearGradient(

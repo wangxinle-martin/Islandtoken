@@ -1,3 +1,3 @@
-- Island animations now respond to system audio from music, videos and calls and hide during silence. Requires macOS 14.2 or later and system audio permission.
-- Fix untranslated quota labels in the English popup and keep AM and PM on the same line as recent sample times.
-- Add matching English and Chinese screenshots and guides for Island layout, animations, providers and notifications.
+- Sync CodexBar CLI 0.88.3 with 120 providers (adding Google AI Ultra, Higgsfield, Lumo, Meshy icons and metadata) and refresh the app and menu bar icons.
+- Tighten vertical spacing in the expanded Island popup, show up to 6 recent local samples, and scale popup width with the number of Island providers.
+- Refine Settings window interactions, the in-app update installer flow, and release-only DMG packaging checks.

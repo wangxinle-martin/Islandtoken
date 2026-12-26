@@ -31,19 +31,26 @@ struct PopupRegression {
     future.resetsAt = now.addingTimeInterval(700000)
     precondition(UsagePace.weekly(window: RateWindow(future)!, now: now) == nil)
     print("PASS upstream pace and invalid-window boundaries")
-    for expanded in [false, true] {
-      let rect = CGRect(x: 0, y: 0, width: 980, height: expanded ? 540 : 30)
-      var closed = false
-      var topLine = false
-      IslandLowerEdge(expanded: expanded).path(in: rect).cgPath.applyWithBlock { element in
-        if element.pointee.type == .closeSubpath { closed = true }
-        if element.pointee.type == .addLineToPoint && element.pointee.points[0].y == 0 {
-          topLine = true
+    for progress: CGFloat in [0, 0.5, 1] {
+      let rect = CGRect(x: 0, y: 0, width: 980, height: 30 + 510 * progress)
+      for attachment: IslandNotchAttachment in [.none, .leading, .trailing] {
+        let outline = IslandLowerEdge(expansionProgress: progress, notchAttachment: attachment)
+          .path(in: rect).cgPath
+        outline.applyWithBlock { element in
+          switch element.pointee.type {
+          case .moveToPoint:
+            precondition((element.pointee.points[0].y > rect.minY) == (attachment == .trailing))
+          case .addLineToPoint:
+            precondition(element.pointee.points[0].y != rect.minY, "Outline crossed the top edge")
+          case .closeSubpath:
+            preconditionFailure("Refresh outline must stay open")
+          default: break
+          }
         }
+        precondition((outline.currentPoint.y > rect.minY) == (attachment == .leading))
       }
-      precondition(!closed && !topLine, "Refresh outline must never cross the top edge")
     }
-    print("PASS open refresh outline for compact and expanded island")
+    print("PASS open refresh outline throughout expansion and on both notch edges")
     let compactRect = CGRect(x: 0, y: 0, width: 356, height: 38)
     let ordinaryShape = IslandShape(expanded: false)
     let trailingAttached = IslandShape(expanded: false, notchAttachment: .trailing)

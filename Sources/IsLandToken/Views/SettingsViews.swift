@@ -1,6 +1,7 @@
 import IslandCore
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 private let settingsTileColumns = Array(
   repeating: GridItem(.flexible(minimum: 105), spacing: 6), count: 5)
@@ -18,18 +19,18 @@ struct IslandSettingsView: View {
         ).foregroundStyle(.secondary)
         Divider()
         SettingsOptionGroup(title: T("显示器")) {
+          let screens = NSScreen.screens
+          let screenID = store.preferences.screenID
           TileChoice(selection: $store.preferences.screenID, value: "auto") {
             Text(T("自动 · 优先刘海屏"))
           }
-          ForEach(NSScreen.screens, id: \.displayID) { screen in
+          ForEach(screens, id: \.displayID) { screen in
             TileChoice(selection: $store.preferences.screenID, value: String(screen.displayID)) {
               Text(screen.localizedName)
             }
           }
-          if store.preferences.screenID != "auto"
-            && !NSScreen.screens.contains(where: { String($0.displayID) == store.preferences.screenID })
-          {
-            TileChoice(selection: $store.preferences.screenID, value: store.preferences.screenID) {
+          if screenID != "auto" && !screens.contains(where: { String($0.displayID) == screenID }) {
+            TileChoice(selection: $store.preferences.screenID, value: screenID) {
               Text(T("已断开 · 自动回退"))
             }
           }
@@ -166,7 +167,8 @@ private struct IslandLayoutZone: View {
               .padding(.horizontal, 8)
           }
           ForEach(Array(providers.enumerated()), id: \.element) { index, provider in
-            providerChip(provider)
+            let color = store.preferences.providerColor(provider)
+            IslandProviderChip(provider: provider, color: color)
               .opacity(draggedProvider == provider ? 0.35 : 1)
               .background {
                 GeometryReader { chip in
@@ -178,7 +180,7 @@ private struct IslandLayoutZone: View {
               .background {
                 IslandProviderLayoutRegion(role: .source(provider, click: {}, dragging: { active in
                   draggedProvider = active ? provider : nil
-                }, previewColor: store.preferences.providerColor(provider)))
+                }, previewColor: color))
               }
               .overlay(alignment: .topTrailing) {
                 Button {
@@ -195,7 +197,7 @@ private struct IslandLayoutZone: View {
                 .background {
                   IslandProviderLayoutRegion(role: .source(provider, click: {
                     store.preferences.placeIslandProvider(provider, on: nil)
-                  }, previewColor: store.preferences.providerColor(provider)))
+                  }, previewColor: color))
                 }
                 .offset(x: 4, y: -4)
                 .help(T("从布局移除"))
@@ -333,52 +335,84 @@ struct IslandProviderChip: View {
 }
 
 private struct ProviderIslandDisplaySettings: View {
-  @ObservedObject var store: AppStore
   let provider: Provider
+  let reading: UsageReading?
+  @Binding var side: SideConfiguration
 
-  let side: Binding<SideConfiguration>
+  private let quotaWidth: CGFloat = 155
+  private static let styleColumns = [GridItem(.adaptive(minimum: 105), spacing: 6)]
+  private static let creditStyles = ChartStyle.allCases.filter { $0 != .sparkline }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      SettingsOptionGroup(title: T("额度 / 模型")) {
-        ForEach(quotaOptions) { option in
-          let selection = side.wrappedValue.windowIDs
-          SettingsChoiceTile(selected: selection.contains(option.id)) {
-            let current = side.wrappedValue.windowIDs
-            side.wrappedValue.windowIDs = current.contains(option.id)
-              ? current.filter { $0 != option.id } : current + [option.id]
+    let options = quotaOptions
+    let enabled = side.displayWindowIDs(reading: reading)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 16) {
+        Text(T("额度 / 模型")).frame(width: quotaWidth, alignment: .leading)
+        Text(T("显示样式"))
+      }
+      .font(.caption).foregroundStyle(.secondary)
+      ForEach(options) { option in
+        let id = option.id
+        let styles = side.isCredit(id) ? Self.creditStyles : ChartStyle.allCases
+        let selection = side.styles(for: id)
+        HStack(alignment: .top, spacing: 16) {
+          SettingsChoiceTile(selected: enabled.contains(id)) {
+            let current = side.windowIDs
+            side.windowIDs = current.contains(id)
+              ? current.filter { $0 != id } : current + [id]
           } content: {
             Text(UserFacingText.quotaTitle(option.title))
           }
-          .disabled(selection == [option.id])
-        }
-      }
-      SettingsOptionGroup(title: T("显示样式")) {
-        ForEach(ChartStyle.allCases) { style in
-          let selection = side.wrappedValue.styles
-          SettingsChoiceTile(selected: selection.contains(style)) {
-            let current = side.wrappedValue.styles
-            side.wrappedValue.styles = current.contains(style)
-              ? current.filter { $0 != style } : current + [style]
-          } content: {
-            Text(T(style.title))
+          .frame(width: quotaWidth)
+          .disabled(enabled == [id])
+          LazyVGrid(columns: Self.styleColumns, spacing: 6) {
+            ForEach(styles) { style in
+              SettingsChoiceTile(selected: selection.contains(style)) {
+                let current = side.styles(for: id)
+                side.setStyles(current.contains(style)
+                  ? current.filter { $0 != style } : current + [style], for: id)
+              } content: {
+                Text(T(style.title))
+              }
+              .disabled(selection == [style])
+            }
           }
-          .disabled(selection == [style])
         }
       }
-      Text(T("额度和样式均可多选，各至少保留一项。每项额度按勾选顺序显示所选样式。"))
-        .font(.caption).foregroundStyle(.secondary)
     }
   }
 
   private var quotaOptions: [QuotaWindow] {
-    var options = store.readings[provider]?.windows ?? []
-    if options.isEmpty {
+    var options = reading?.windows ?? []
+    if provider == .copilot {
+      if reading?.copilotCredits != nil {
+        options.append(QuotaWindow(id: SideConfiguration.copilotCreditsID, title: T("已用额度"), usedPercent: nil))
+        if options.count == 1 { return options }
+      }
+      for index in options.indices where ["primary", "secondary"].contains(options[index].id) {
+        let fallback = UsageParser.title(provider: .copilot, id: options[index].id, minutes: nil)
+        if ["主要额度", "次要额度", "Session", "Weekly"].contains(options[index].title) {
+          options[index].title = fallback
+        }
+      }
+      if options.isEmpty && reading == nil {
+        options = ["primary", "secondary"].map {
+          QuotaWindow(id: $0, title: UsageParser.title(provider: .copilot, id: $0, minutes: nil), usedPercent: nil)
+        }
+      }
+    } else if options.isEmpty {
       options = [QuotaWindow(id: "primary", title: T("主要额度"), usedPercent: nil),
                  QuotaWindow(id: "secondary", title: T("次要额度"), usedPercent: nil)]
     }
-    for id in side.wrappedValue.windowIDs where !options.contains(where: { $0.id == id }) {
-      options.append(QuotaWindow(id: id, title: T("%@（暂无数据）", id), usedPercent: nil))
+    if provider == .codex {
+      options.append(QuotaWindow(id: SideConfiguration.codexCreditsID,
+                                 title: T("额度"), usedPercent: nil))
+    }
+    for id in side.windowIDs where !options.contains(where: { $0.id == id }) {
+      let name = provider == .copilot && ["primary", "secondary"].contains(id)
+        ? UsageParser.title(provider: provider, id: id, minutes: nil) : id
+      options.append(QuotaWindow(id: id, title: T("%@（暂无数据）", name), usedPercent: nil))
     }
     return options
   }
@@ -391,17 +425,18 @@ struct ProviderDetailView: View {
 
   var body: some View {
     let reading = store.readings[provider]
+    let color = store.preferences.providerColor(provider)
     VStack(alignment: .leading, spacing: 24) {
       SettingsStatusContent(store: store)
       Surface {
         VStack(alignment: .leading, spacing: 12) {
-          providerHeader
+          providerHeader(color: color)
           if let reading {
             Divider()
             LabeledContent(T("最近更新"), value: UserFacingText.dateTime(reading.updatedAt))
             LabeledContent(T("采集来源"), value: UserFacingText.source(reading.source))
             if let plan = reading.plan { LabeledContent(T("套餐"), value: plan) }
-            if let account = reading.accountEmail { LabeledContent(T("账户"), value: account) }
+            if let account = reading.displayAccount { LabeledContent(T("账户"), value: account) }
           }
         }
       }
@@ -409,10 +444,10 @@ struct ProviderDetailView: View {
       SettingsSection(title: T("用量")) {
         if let reading, !reading.windows.isEmpty {
           ForEach(reading.windows) { window in
-            usageRow(window)
+            usageRow(window, color: color)
           }
-        } else if reading?.prepaidBalance == nil && reading?.credits == nil {
-          Text(T(store.refreshing ? "正在读取平台额度…" : "暂无额度数据"))
+        } else if reading?.prepaidBalance == nil && reading?.credits == nil && reading?.copilotCredits == nil {
+          Text(T(store.refreshingUsageProviders.contains(provider) ? "正在读取平台额度…" : "暂无额度数据"))
             .foregroundStyle(.secondary)
         }
         if provider == .codex {
@@ -422,9 +457,10 @@ struct ProviderDetailView: View {
             }
           }
         }
+        if let credits = reading?.copilotCredits { CopilotCreditsRow(credits: credits) }
         if let credits = reading?.credits {
           if provider == .codex {
-            CodexCreditBalanceContent(balance: credits, tint: store.preferences.providerColor(provider))
+            CodexCreditBalanceContent(balance: credits, tint: color)
           } else {
             Text(T("可用积分 %@", credits.formatted()))
           }
@@ -441,16 +477,21 @@ struct ProviderDetailView: View {
             Text(T("正在请求浏览器授权并刷新。若 macOS 显示钥匙串提示，请允许访问。"))
               .font(.caption).foregroundStyle(.secondary)
           }
-        } else if provider == .qoder, store.refreshing,
+        } else if provider == .qoder, store.refreshingUsageProviders.contains(provider),
           reading?.error == UsageParser.browserCookieKeychainError
         {
           Text(T("正在刷新额度，刷新结束后可重试授权。"))
             .font(.caption).foregroundStyle(.secondary)
         }
-        if let error = reading?.error {
+        if store.authorizingBrowserProvider != provider, reading?.error == nil, let result = store.browserChecks[provider] {
+          Text(T(result)).font(.caption).foregroundStyle(.secondary)
+        }
+        if store.authorizingBrowserProvider != provider, let error = reading?.error {
           connectionError(error)
         }
+        ProviderLoginHelp(provider: provider)
         ProviderConnectionControls(store: store, provider: provider)
+          .id([provider.rawValue, store.preferences.cliPath])
       }
 
       SettingsSection(title: T("灵动岛")) {
@@ -468,17 +509,20 @@ struct ProviderDetailView: View {
             .fixedSize(horizontal: true, vertical: false)
         }
         if enabled.wrappedValue {
-          ProviderIslandDisplaySettings(store: store, provider: provider, side: side)
+          ProviderIslandDisplaySettings(provider: provider, reading: reading, side: side)
+            .id(provider)
         }
       }
 
-      HistoryView(store: store, provider: provider)
+      if reading?.copilotCredits == nil || reading?.windows.isEmpty == false {
+        HistoryView(store: store, provider: provider)
+      }
     }
   }
 
-  private var providerHeader: some View {
+  private func providerHeader(color: Color) -> some View {
     HStack(spacing: 14) {
-      ProviderIcon(provider: provider, size: 34, color: store.preferences.providerColor(provider))
+      ProviderIcon(provider: provider, size: 34, color: color)
       VStack(alignment: .leading, spacing: 4) {
         Text(provider.name).font(.headline)
         Text(T(provider.hint)).font(.caption).foregroundStyle(.secondary)
@@ -496,11 +540,12 @@ struct ProviderDetailView: View {
     }
   }
 
-  private func usageRow(_ window: QuotaWindow) -> some View {
+  private func usageRow(_ window: QuotaWindow, color: Color) -> some View {
+    let title = UserFacingText.quotaTitle(window.title)
     let remaining = store.preferences.remaining
     let percent = window.percent(remaining: remaining)
     return VStack(alignment: .leading, spacing: 6) {
-      LabeledContent(UserFacingText.quotaTitle(window.title)) {
+      LabeledContent(title) {
         if let percent {
           Text(T("%.0f%% %@", percent, T(remaining ? "剩余" : "已用")))
             .monospacedDigit()
@@ -510,8 +555,8 @@ struct ProviderDetailView: View {
       }
       if let percent {
         ProgressView(value: percent, total: 100)
-          .tint(store.preferences.providerColor(provider))
-          .accessibilityLabel(UserFacingText.quotaTitle(window.title))
+          .tint(color)
+          .accessibilityLabel(title)
       }
       ResetLabel(window: window, absolute: store.preferences.absoluteResetTime)
     }
@@ -526,11 +571,7 @@ struct ProviderDetailView: View {
       Text(T(error == UsageParser.browserCookieKeychainError
         ? "Qoder 需要浏览器授权。若 macOS 显示钥匙串提示，请允许访问。" : error))
         .font(.caption).foregroundStyle(.orange)
-      Button(T("授权并刷新 Qoder")) {
-        Task { await store.refreshProvider(provider, authorizeBrowserCookies: true) }
-      }
-      .settingsPointingHand()
-      .disabled(store.refreshing || store.demoMode)
+      KeychainRetryButton(store: store, provider: provider, title: T("授权并刷新 Qoder"))
     } else {
       Text(UserFacingText.value(error)).font(.caption).foregroundStyle(.orange)
     }
@@ -840,17 +881,56 @@ private struct RefreshSettingsView: View {
 
 struct DebugSettingsView: View {
   @ObservedObject var store: AppStore
+  @State private var sendingPreview = false
+  @State private var previewStatus: String?
+
+  @MainActor
+  private func previewNotification() async {
+    defer { sendingPreview = false }
+    let center = UNUserNotificationCenter.current()
+    do {
+      guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+        previewStatus = T("通知未获授权，可在系统设置 → 通知中开启。")
+        return
+      }
+      let content = UNMutableNotificationContent()
+      content.title = T("IsLandToken 通知预览")
+      content.body = T("这是一条测试通知，不会改变你的额度或提醒设置。")
+      if store.preferences.notificationSound { content.sound = .default }
+      try await center.add(UNNotificationRequest(
+        identifier: "islandtoken-quota-preview", content: content, trigger: nil))
+      previewStatus = T("测试通知已发送。")
+    } catch {
+      previewStatus = T("测试通知发送失败：%@", error.localizedDescription)
+    }
+  }
+
 
   var body: some View {
     VStack(spacing: 22) {
       SettingsSection(title: T("通知")) {
-        Button(T("预览屏幕文字提醒")) { AppDelegate.shared?.previewNotificationBanner() }
-          .buttonStyle(.bordered)
+        HStack(spacing: 12) {
+          Button(T("预览屏幕文字提醒")) { AppDelegate.shared?.previewNotificationBanner() }
+            .settingsPointingHand()
+          Button(T("预览通知提醒")) {
+            sendingPreview = true
+            previewStatus = nil
+            Task { await previewNotification() }
+          }
+          .disabled(sendingPreview)
           .settingsPointingHand()
+        }
+        .buttonStyle(.bordered)
+        if let previewStatus {
+          Text(previewStatus).font(.caption).foregroundStyle(.secondary)
+        }
       }
       SettingsSection(title: T("演示预览")) {
+        Toggle(T("使用默认数据预览样式"), isOn: Binding(
+          get: { store.demoData == .defaults }, set: { store.setDemo($0, data: .defaults) }))
+        Divider()
         Toggle(T("使用演示数据预览样式"), isOn: Binding(
-          get: { store.demoMode }, set: { store.setDemo($0) }))
+          get: { store.demoData == .preset }, set: { store.setDemo($0) }))
         Divider()
         SettingsOptionGroup(title: T("演示剩余额度")) {
           ForEach(DemoPreset.allCases) { preset in
@@ -860,6 +940,7 @@ struct DebugSettingsView: View {
             }
           }
         }
+        .disabled(store.demoData == .defaults)
       }
     }
   }
@@ -873,17 +954,13 @@ struct AboutSettingsView: View {
     VStack(spacing: 20) {
       Surface {
         VStack(spacing: 7) {
-          Image(nsImage: NSApp.applicationIconImage)
-            .resizable().scaledToFit().frame(width: 72, height: 72)
-            .accessibilityHidden(true)
+          IslandIcon(size: 72)
           Text("IsLandToken").font(.title2.weight(.semibold))
           Text(T("版本 %@", AppUpdater.displayVersion))
             .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
           Text("macOS 14+").font(.caption).foregroundStyle(.secondary)
-          if let versionURL = Bundle.main.url(forResource: "CodexBar-version", withExtension: "txt"),
-            let version = try? String(contentsOf: versionURL, encoding: .utf8)
-          {
-            Text("CodexBar CLI " + version.trimmingCharacters(in: .whitespacesAndNewlines))
+          if let version = AboutResources.cliVersion {
+            Text("CodexBar CLI " + version)
               .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           }
         }
@@ -898,11 +975,11 @@ struct AboutSettingsView: View {
           projectLink(T("问题反馈"), icon: "bubble.left", url: projectURL.appendingPathComponent("issues"))
           Divider()
           projectLink(T("致谢与许可证"), icon: "heart",
-            url: URL(string: "https://github.com/steipete/CodexBar/blob/v0.86.0/LICENSE")!)
+            url: URL(string: "https://github.com/steipete/CodexBar/blob/v0.88.3/LICENSE")!)
         }
       }
       SettingsSection(title: T("当前版本更新内容")) {
-        Text(CurrentReleaseNotes.text(for: interfaceLanguage))
+        Text(AboutResources.releaseNotes(for: interfaceLanguage))
           .font(.callout)
           .textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
@@ -937,13 +1014,22 @@ struct AboutSettingsView: View {
   }
 }
 
-private enum CurrentReleaseNotes {
-  static func text(for language: String) -> String {
-    let name = language == InterfaceLanguage.english.rawValue
-      ? "current-release-notes-en" : "current-release-notes-zh"
-    guard let url = AppResourceBundle.bundle.url(forResource: name, withExtension: "md"),
+private enum AboutResources {
+  static let cliVersion = text("CodexBar-version", fileExtension: "txt", bundle: .main)
+  private static let englishNotes = text(
+    "current-release-notes-en", fileExtension: "md", bundle: AppResourceBundle.bundle)
+  private static let chineseNotes = text(
+    "current-release-notes-zh", fileExtension: "md", bundle: AppResourceBundle.bundle)
+
+  static func releaseNotes(for language: String) -> String {
+    let notes = language == InterfaceLanguage.english.rawValue ? englishNotes : chineseNotes
+    return notes ?? T("暂无当前版本更新内容。")
+  }
+
+  private static func text(_ name: String, fileExtension: String, bundle: Bundle) -> String? {
+    guard let url = bundle.url(forResource: name, withExtension: fileExtension),
       let text = try? String(contentsOf: url, encoding: .utf8)
-    else { return T("暂无当前版本更新内容。") }
+    else { return nil }
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }
@@ -1126,4 +1212,177 @@ private struct SettingsRulerControl: View {
     }
   }
 
+}
+
+struct KeychainRetryButton: View {
+  @ObservedObject var store: AppStore
+  let provider: Provider?
+  let title: String
+  @State private var confirming = false
+
+  var body: some View {
+    Button(title) { confirming = true }
+      .settingsPointingHand()
+      .disabled(store.demoMode || store.refreshing || store.checkingClaude)
+      .alert(T("重新授权 %@？", provider?.name ?? "Claude Code"), isPresented: $confirming) {
+        Button(T("取消"), role: .cancel) {}
+        Button(T("继续")) {
+          Task {
+            if let provider {
+              await store.refreshProvider(provider, authorizeBrowserCookies: true)
+            } else {
+              await store.verifyClaude()
+            }
+          }
+        }
+      } message: {
+        Text(provider == nil
+          ? T("将验证能否读取 Claude Code 的钥匙串凭据。已允许访问时，macOS 可能不会再次弹窗。")
+          : T("将通过 CodexBar 重新导入该提供商的浏览器登录状态并刷新额度。已允许访问或无需钥匙串时，macOS 可能不会弹窗。"))
+      }
+  }
+}
+
+struct PermissionSettingsView: View {
+  @ObservedObject var store: AppStore
+  @AppStorage("providerBrowser") private var browser = ProviderBrowser.chrome
+  @State private var browsers: [Provider] = []
+  @State private var unavailable = false
+
+  var body: some View {
+    SettingsSection(title: T("浏览器")) {
+      LazyVGrid(columns: settingsTileColumns, spacing: 6) {
+        ForEach(ProviderBrowser.allCases, id: \.self) { option in
+          TileChoice(selection: $browser, value: option) { Text(option.rawValue) }
+        }
+      }
+      Text(T("用于打开提供商登录页和用量页。自动采集支持的浏览器由各提供商决定。"))
+        .font(.caption).foregroundStyle(.secondary)
+      if browser.application == nil {
+        Text(T("未找到 %@，请安装或选择其他浏览器。", browser.rawValue))
+          .font(.caption).foregroundStyle(.orange)
+      }
+    }
+    SettingsSection(title: T("钥匙串权限")) {
+      Text(T("显示本次运行的验证结果。浏览器验证仅反映登录状态导入和额度刷新结果，不代表永久授权。"))
+        .font(.caption).foregroundStyle(.secondary)
+      if store.demoMode {
+        Text(T("请退出演示模式后再授权。")).font(.caption)
+      } else if store.refreshing && store.authorizingBrowserProvider == nil {
+        Text(T("正在刷新额度，刷新结束后可重试授权。")).font(.caption)
+      }
+      row("Claude Code", status: store.checkingClaude ? "正在验证…" : store.claudeCheck ?? "尚未验证", provider: nil)
+      ForEach(browsers, id: \.self) { provider in
+        Divider()
+        row(T("%@ · 浏览器", provider.name), status: store.browserStatus(provider), provider: provider)
+      }
+      if unavailable {
+        Text(T("部分浏览器授权选项不可用，请检查 CodexBar 和提供商配置。"))
+          .font(.caption).foregroundStyle(.orange)
+      }
+    }
+    .task(id: [store.preferences.cliPath] + store.preferences.providersToFetch.map(\.rawValue)) {
+      let settings = store.preferences
+      var supported: [String: Set<String>] = [:]
+      var result: [Provider] = []
+      var failed = false
+      for provider in settings.providersToFetch {
+        guard !Task.isCancelled else { return }
+        guard let cli = UsageService.resolveCLI(custom: settings.cliPath) else {
+          failed = true
+          continue
+        }
+        do {
+          if supported[cli] == nil {
+            supported[cli] = try await ProviderConnection.browserProviders(cli: cli)
+          }
+          guard supported[cli]?.contains(provider.rawValue) == true,
+                try ProviderConnection.cookieMode(for: provider) == "auto" else { continue }
+          result.append(provider)
+        } catch {
+          failed = true
+          supported[cli] = supported[cli] ?? []
+        }
+      }
+      guard !Task.isCancelled else { return }
+      browsers = result
+      unavailable = failed
+    }
+  }
+
+  private func row(_ name: String, status: String, provider: Provider?) -> some View {
+    HStack {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(name)
+        Text(T(status)).font(.caption).foregroundStyle(.secondary)
+        if let provider { ProviderLoginHelp(provider: provider) }
+      }
+      Spacer()
+      KeychainRetryButton(store: store, provider: provider, title: T("重新授权"))
+    }
+  }
+}
+
+private enum ProviderBrowser: String, CaseIterable {
+  case edge = "Edge"
+  case chrome = "Chrome"
+  case safari = "Safari"
+
+  var application: URL? {
+    let identifier = switch self {
+    case .edge: "com.microsoft.edgemac"
+    case .chrome: "com.google.Chrome"
+    case .safari: "com.apple.Safari"
+    }
+    return NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+  }
+}
+
+private struct ProviderLoginHelp: View {
+  let provider: Provider
+
+  var body: some View {
+    if provider.dashboard != nil {
+      VStack(alignment: .leading, spacing: 6) {
+        if provider == .workbuddy {
+          Text(T("自动模式只检查 Chrome 的 WorkBuddy 网页登录。请登录后返回此处重试，桌面客户端登录无法替代。"))
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        ProviderBrowserButton(provider: provider)
+          .settingsPointingHand()
+      }
+    }
+  }
+}
+
+struct ProviderBrowserButton: View {
+  let provider: Provider
+  var menuItem = false
+  @AppStorage("providerBrowser") private var browser = ProviderBrowser.chrome
+
+  var body: some View {
+    if let destination = provider.dashboard {
+      Button(menuItem ? T("打开平台用量页") : T("用 %@ 打开 %@", browser.rawValue, provider.name)) {
+        open(destination)
+      }
+    }
+  }
+
+  private func open(_ destination: URL) {
+      guard let application = browser.application else {
+        showError(T("未找到 %@，请安装或选择其他浏览器。", browser.rawValue))
+        return
+      }
+      NSWorkspace.shared.open([destination], withApplicationAt: application, configuration: .init()) { _, error in
+        if error != nil {
+          DispatchQueue.main.async { showError(T("无法使用 %@ 打开网页。", browser.rawValue)) }
+        }
+      }
+  }
+
+  private func showError(_ message: String) {
+    let alert = NSAlert()
+    alert.messageText = message
+    alert.runModal()
+  }
 }

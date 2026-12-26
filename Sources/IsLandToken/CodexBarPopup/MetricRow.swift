@@ -3,15 +3,13 @@ import SwiftUI
 
 struct MetricRow: View {
   let metric: UsageMenuCardView.Model.Metric
-  let layoutMetric: UsageMenuCardView.Model.Metric
+  var layoutMetric: UsageMenuCardView.Model.Metric?
   let title: String
   let progressColor: Color
   @Environment(\.menuItemHighlighted) private var isHighlighted
 
   var body: some View {
-    let presentation = self.metric.linePresentation(title: self.title)
-    let layoutPresentation = self.layoutMetric.linePresentation(title: self.title)
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 4) {
       if let statusText = self.metric.statusText {
         Text(self.title)
           .font(.body)
@@ -21,11 +19,12 @@ struct MetricRow: View {
           .foregroundStyle(MenuHighlightStyle.secondary(self.isHighlighted))
           .lineLimit(1)
       } else {
+        let presentation = self.metric.linePresentation(title: self.title)
+        let layoutPresentation = self.layoutMetric?.linePresentation(title: self.title) ?? presentation
         MetricRowHeader(
-          title: presentation.titleText,
-          layoutTitle: layoutPresentation.titleText,
+          title: self.title,
+          percentText: self.metric.percentLabel,
           resetText: presentation.resetText,
-          layoutResetText: layoutPresentation.resetText,
           isHighlighted: self.isHighlighted)
         UsageProgressBar(
           percent: self.metric.percent,
@@ -42,7 +41,7 @@ struct MetricRow: View {
             layoutText: layoutMetaText,
             lineLimit: 2)
         }
-        if let layoutDetailText = self.layoutMetric.detailText {
+        if let layoutDetailText = (self.layoutMetric ?? self.metric).detailText {
           self.layoutPreservingText(
             self.metric.detailText,
             layoutText: layoutDetailText,

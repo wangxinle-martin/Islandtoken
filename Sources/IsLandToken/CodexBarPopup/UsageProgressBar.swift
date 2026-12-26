@@ -69,6 +69,10 @@ struct UsageProgressBar: View {
   }
 
   var body: some View {
+    let markers = Self.resolvedMarkers(
+      warningPercents: self.warningMarkerPercents,
+      workdayPercents: self.workdayMarkerPercents,
+      workdayAppearance: self.workdayTickAppearance)
     // Draw the entire progress bar — track, fill, and pace-tip punch-out — in a single Canvas.
     // A single Canvas uses Core Graphics internally and avoids the SwiftUI compositing modifiers
     // (.compositingGroup, .blendMode) that trigger Metal/RenderBox shader compilation on macOS 26.x,
@@ -82,11 +86,6 @@ struct UsageProgressBar: View {
       let stripeInset = 1 / scale
       let tipOffset = paceWidth - tipWidth + (Self.paceStripeSpan(for: scale) / 2) + stripeInset
       let showTip = self.pacePercent != nil && tipWidth > 0.5
-      let markers = Self.resolvedMarkers(
-        warningPercents: self.warningMarkerPercents,
-        workdayPercents: self.workdayMarkerPercents,
-        workdayAppearance: self.workdayTickAppearance)
-
       let cornerRadius = size.height / 2
       let cornerSize = CGSize(width: cornerRadius, height: cornerRadius)
       let rect = CGRect(origin: .zero, size: size)
@@ -170,15 +169,11 @@ struct UsageProgressBar: View {
     }
     .frame(height: 6)
     .accessibilityLabel(self.accessibilityLabel)
-    .accessibilityValue(self.markerAccessibilityValue)
+    .accessibilityValue(self.markerAccessibilityValue(markers))
   }
 
-  private var markerAccessibilityValue: String {
+  private func markerAccessibilityValue(_ markers: [Marker]) -> String {
     var parts = [L("%d percent", Self.displayPercent(self.clamped))]
-    let markers = Self.resolvedMarkers(
-      warningPercents: self.warningMarkerPercents,
-      workdayPercents: self.workdayMarkerPercents,
-      workdayAppearance: self.workdayTickAppearance)
     let warnings = markers.filter { $0.kind == .quotaWarning }.map(Self.markerPercentText)
     let workdays = markers.filter { $0.kind == .workdayBoundary }.map(Self.markerPercentText)
     if !warnings.isEmpty {

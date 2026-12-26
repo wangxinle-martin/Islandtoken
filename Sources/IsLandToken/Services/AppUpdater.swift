@@ -8,14 +8,13 @@ final class AppUpdater: ObservableObject {
   static let shared = AppUpdater()
   static let repository = "wangxinle-martin/Islandtoken"
   nonisolated static let tagPrefix = "islandtoken-v"
-  static var currentVersion: String {
+  static let currentVersion =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-  }
-  static var displayVersion: String {
+  static let displayVersion: String = {
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     guard let build, !build.isEmpty else { return currentVersion }
     return "\(currentVersion)(\(build))"
-  }
+  }()
   struct Release: Decodable, Identifiable {
     let tag_name: String
     let html_url: URL
@@ -143,14 +142,14 @@ final class AppUpdater: ObservableObject {
         repository: Self.repository, releaseTag: release.tag_name
       ) { [weak self] progress in
         guard let self, !self.cancellationRequested else { return }
-        if let fraction = progress.fraction {
-          let bounded = min(1, max(0, fraction))
-          self.installProgress = max(self.installProgress ?? 0, bounded)
-        } else {
-          self.installProgress = nil
+        let nextProgress = progress.fraction.map {
+          max(self.installProgress ?? 0, min(1, max(0, $0)))
         }
-        self.installMessage = progress.message
-        self.canCancelInstallation = progress.canCancel
+        if self.installProgress != nextProgress { self.installProgress = nextProgress }
+        if self.installMessage != progress.message { self.installMessage = progress.message }
+        if self.canCancelInstallation != progress.canCancel {
+          self.canCancelInstallation = progress.canCancel
+        }
       }
       prepared = update
       try Task.checkCancellation()
@@ -177,6 +176,7 @@ final class AppUpdater: ObservableObject {
     defer { checking = false }
     do {
       var latest: Release?
+      let decoder = JSONDecoder()
       for page in 1...10 {
         try Task.checkCancellation()
         let url = URL(
@@ -190,11 +190,9 @@ final class AppUpdater: ObservableObject {
         var data = publicData
         if (response as? HTTPURLResponse)?.statusCode != 200 {
           // Private repositories use the user's own GitHub CLI authentication.
-          guard
-            let cli = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first(where: {
-              FileManager.default.isExecutableFile(atPath: $0)
-            })
-          else { throw URLError(.userAuthenticationRequired) }
+          guard let cli = AppUpdateInstaller.githubCLI() else {
+            throw URLError(.userAuthenticationRequired)
+          }
           data = try await ProcessRunner.run(
             cli,
             arguments: [
@@ -203,13 +201,13 @@ final class AppUpdater: ObservableObject {
             ], timeout: 20)
         }
         try Task.checkCancellation()
-        let releases = try JSONDecoder().decode([Release].self, from: data)
+        let releases = try decoder.decode([Release].self, from: data)
         for release in releases
         where !release.draft && !release.prerelease && release.tag_name.hasPrefix(Self.tagPrefix) {
-          guard AppVersion.components(release.version) != nil else { continue }
-          if latest == nil || AppVersion.isNewer(release.version, than: latest!.version) {
-            latest = release
-          }
+          let version = release.version
+          guard AppVersion.components(version) != nil else { continue }
+          if let latest, !AppVersion.isNewer(version, than: latest.version) { continue }
+          latest = release
         }
         if releases.count < 100 { break }
         if page == 10 { throw URLError(.dataLengthExceedsMaximum) }

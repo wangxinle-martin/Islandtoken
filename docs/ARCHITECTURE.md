@@ -8,12 +8,15 @@ Sources/IslandCore/
   UsageParser.swift            CodexBar / Codex / Claude 格式归一化
 Sources/IsLandToken/
   App/                        应用与菜单栏入口、控制台生命周期
+  CodexBarPopup/              复用的 CodexBar 弹窗渲染组件（见 CODEXBAR-POPUP.md）
   Services/                   有界子进程、CLI 路径解析、只读 OAuth
   Stores/                     设置、刷新协调、缓存、趋势、通知
   Window/                     非激活 NSPanel、显示器与鼠标穿透
   Views/                      SwiftUI 控制台、配置、图表、灵动岛
-  Resources/                  CodexBar 平台图标
+  Resources/                  CodexBar 平台图标、关于页当前版本说明
 Tests/IslandCoreTests/          可同时通过 XCTest/CLT 运行的测试
+Tests/*Regression/              Store、本地化、弹窗、更新安装器的可执行回归
+Vendor/                       固定版本的上游代码：Vortex 粒子效果、CodexBar 弹窗原始文件与许可
 script/                       构建、启动、测试、采集组件打包
 ```
 
@@ -37,7 +40,7 @@ SwiftUI 负责界面与状态，AppKit 仅负责窗口生命周期、显示器�
 | --- | --- | --- |
 | `steipete/CodexBar` | `2ac2323629ce0e3b3759707013aeb4a6c77161c1` (`v0.60.5`) | CLI 参数/JSON 格式、成本历史容错、Antigravity 回退、企业/积分型额度与 SVG 图标 |
 
-当前交付包实际采集引擎为经过固定 SHA-256 校验的 **CodexBar CLI 0.86.0**，不是对最新上游源码的全量重新编译。CLI 作为独立 helper 被捆绑；主工程保持零外部 Swift 包依赖，降低两项目 Swift 工具链与 UI 模块耦合。
+当前交付包实际采集引擎为经过固定 SHA-256 校验的 **CodexBar CLI 0.88.3**，不是对最新上游源码的全量重新编译。CLI 作为独立 helper 被捆绑；主工程不引入 CodexBar 的 Swift 包，也不依赖远程 Swift 包，仅以本地路径依赖固定版本的 `Vendor/Vortex`（屏幕彩带效果），降低两项目 Swift 工具链与 UI 模块耦合。
 
 ## 有意保留的边界
 

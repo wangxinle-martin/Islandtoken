@@ -12,13 +12,58 @@ public enum UsageParser {
     "浏览器 Cookie 需要钥匙串权限，请在连接设置中授权浏览器。"
   public static let loginExpiredError = "登录已过期，请在原平台重新登录。"
 
+  private final class DateParsers: @unchecked Sendable {
+    private let lock = NSLock()
+    private let fractional = ISO8601DateFormatter()
+    private let standard = ISO8601DateFormatter()
+
+    init() {
+      fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    }
+
+    func parse(_ value: String) -> Date? {
+      // Provider refreshes run concurrently. Keep both formatters behind the same lock.
+      lock.withLock {
+        fractional.date(from: value) ?? standard.date(from: value)
+      }
+    }
+  }
+
+  private static let dateParsers = DateParsers()
+
   public static func date(_ value: Any?) -> Date? {
     if let number = value as? Double, number.isFinite { return Date(timeIntervalSince1970: number) }
     guard let value = value as? String else { return nil }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    return dateParsers.parse(value)
   }
+
+  private static func codexBarWindows(
+    _ usage: [String: Any], labels: [String: Any], provider: Provider
+  ) -> [QuotaWindow] {
+    var windows: [QuotaWindow] = []
+    var seen = Set<String>()
+    func append(_ raw: [String: Any], id: String, label: String?, usageKnown: Bool) {
+      guard seen.insert(id).inserted else { return }
+      let minutes = raw["windowMinutes"] as? Int
+      windows.append(QuotaWindow(
+        id: id, title: label ?? title(provider: provider, id: id, minutes: minutes),
+        usedPercent: usageKnown ? raw["usedPercent"] as? Double : nil,
+        minutes: minutes, resetsAt: date(raw["resetsAt"]),
+        resetDescription: raw["resetDescription"] as? String,
+        nextRegenPercent: raw["nextRegenPercent"] as? Double))
+    }
+    for key in ["primary", "secondary", "tertiary"] {
+      guard let raw = usage[key] as? [String: Any] else { continue }
+      let label = (labels[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      append(raw, id: key, label: label, usageKnown: raw["isSyntheticPlaceholder"] as? Bool != true)
+    }
+    for raw in usage["extraRateWindows"] as? [[String: Any]] ?? [] {
+      guard let id = raw["id"] as? String, let value = raw["window"] as? [String: Any] else { continue }
+      append(value, id: id, label: raw["title"] as? String ?? id, usageKnown: raw["usageKnown"] as? Bool != false)
+    }
+    return windows
+  }
+
   public static func codexBar(_ data: Data, provider: Provider) throws -> UsageReading {
     let json = try JSONSerialization.jsonObject(with: data)
     let entries = (json as? [[String: Any]]) ?? (json as? [String: Any]).map { [$0] } ?? []
@@ -30,35 +75,28 @@ public enum UsageParser {
     guard let usage = entry["usage"] as? [String: Any] else {
       throw UsageError.message("平台未返回额度数据。")
     }
-    let labels = entry["rateWindowLabels"] as? [String: String] ?? [:]
-    var windows: [QuotaWindow] = []
-    for key in ["primary", "secondary", "tertiary"] {
-      guard let raw = usage[key] as? [String: Any] else { continue }
-      windows.append(QuotaWindow(
-        id: key,
-        title: labels[key].flatMap { $0.isEmpty ? nil : $0 }
-          ?? title(provider: provider, id: key, minutes: raw["windowMinutes"] as? Int),
-        usedPercent: raw["isSyntheticPlaceholder"] as? Bool == true ? nil : raw["usedPercent"] as? Double,
-        minutes: raw["windowMinutes"] as? Int, resetsAt: date(raw["resetsAt"]),
-        resetDescription: raw["resetDescription"] as? String,
-        nextRegenPercent: raw["nextRegenPercent"] as? Double))
-    }
-    for raw in usage["extraRateWindows"] as? [[String: Any]] ?? [] {
-      guard let id = raw["id"] as? String, let value = raw["window"] as? [String: Any] else { continue }
-      var window = QuotaWindow(
-        id: id, title: raw["title"] as? String ?? id, usedPercent: value["usedPercent"] as? Double,
-        minutes: value["windowMinutes"] as? Int, resetsAt: date(value["resetsAt"]),
-        resetDescription: value["resetDescription"] as? String,
-        nextRegenPercent: value["nextRegenPercent"] as? Double)
-      if raw["usageKnown"] as? Bool == false { window.usedPercent = nil }
-      if !windows.contains(where: { $0.id == id }) { windows.append(window) }
-    }
+    let labels = entry["rateWindowLabels"] as? [String: Any] ?? [:]
+    let windows = codexBarWindows(usage, labels: labels, provider: provider)
     let identity = usage["identity"] as? [String: Any]
     var reading = UsageReading(
       provider: provider, windows: windows, updatedAt: date(usage["updatedAt"]) ?? Date(),
       source: "CodexBar · \(entry["source"] as? String ?? "auto")",
       plan: identity?["loginMethod"] as? String)
     reading.accountEmail = identity?["accountEmail"] as? String ?? identity?["email"] as? String
+    reading.accountLabel = entry["account"] as? String
+    if provider == .copilot, let sections = usage["details"] as? [[String: Any]] {
+      let rows = sections.lazy.flatMap { $0["rows"] as? [[String: Any]] ?? [] }
+      if let row = rows.first(where: { $0["id"] as? String == SideConfiguration.copilotCreditsID }),
+        let caption = row["value"] as? String,
+        let used = caption.components(separatedBy: "/").first?.trimmingCharacters(in: .whitespaces),
+        !used.isEmpty
+      {
+        reading.copilotCredits = .init(
+          amount: row["usageValue"] as? Double ?? Double(used),
+          total: (row["progress"] as? [String: Any])?["total"] as? Double,
+          used: used, caption: caption, reset: row["secondaryValue"] as? String)
+      }
+    }
     let providerCost = usage["providerCost"] as? [String: Any]
     if provider == .codex {
       let credits = entry["credits"] as? [String: Any]
@@ -116,6 +154,10 @@ public enum UsageParser {
   }
 
   public static func title(provider: Provider, id: String, minutes: Int?) -> String {
+    if provider == .copilot {
+      if id == "primary" { return "Premium" }
+      if id == "secondary" { return "Chat" }
+    }
     if let minutes, minutes > 0 {
       if minutes >= 1440 { return "\(minutes / 1440) 天额度" }
       if minutes >= 60 { return "\(minutes / 60) 小时额度" }
@@ -142,6 +184,7 @@ public enum UsageParser {
         usedPercent: raw["used_percent"] as? Double, minutes: minutes,
         resetsAt: codexResetDate(raw))
     }
+    var additionalIDs = Set<String>()
     for entry in root["additional_rate_limits"] as? [[String: Any]] ?? [] {
       guard let rates = entry["rate_limit"] as? [String: Any] else { continue }
       let name = (entry["limit_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -160,7 +203,7 @@ public enum UsageParser {
         let secondary = key == "secondary_window"
         let id = spark ? (weekly ? "codex-spark-weekly" : "codex-spark")
           : "codex-" + slug + (hasBothWindows && secondary ? "-secondary" : "")
-        guard !windows.contains(where: { $0.id == id }) else { continue }
+        guard additionalIDs.insert(id).inserted else { continue }
         let windowTitle = spark ? (weekly ? "Codex Spark Weekly" : "Codex Spark 5-hour")
           : hasBothWindows ? "\(label) · \(title(provider: .codex, id: secondary ? "secondary" : "primary", minutes: minutes))" : label
         windows.append(QuotaWindow(id: id, title: windowTitle,

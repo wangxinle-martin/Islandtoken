@@ -6,17 +6,31 @@ enum InterfaceLanguage: String, CaseIterable, Identifiable {
   case chinese
   case english
 
+  static var current: Self {
+    UserDefaults.standard.string(forKey: "interfaceLanguage") == Self.english.rawValue ? .english : .chinese
+  }
+
   var id: String { rawValue }
   var title: String { self == .chinese ? "简体中文" : "English" }
   var isEnglish: Bool { self == .english }
 }
 
 func T(_ key: String, _ arguments: CVarArg...) -> String {
-  let english = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-  let translated: String
-  if english {
-    translated = [
-      "通用": "General", "用量": "Usage", "灵动岛": "Island",
+  let format = InterfaceLanguage.current.isEnglish ? Translations.english[key] ?? key : key
+  return arguments.isEmpty ? format : String(format: format, arguments: arguments)
+}
+
+func L(_ key: String, _ arguments: CVarArg...) -> String {
+  let table = InterfaceLanguage.current.isEnglish ? Translations.popupEnglish : Translations.popupChinese
+  let format = table[key] ?? key
+  return arguments.isEmpty ? format : String(format: format, arguments: arguments)
+}
+
+// Cache the tables, but resolve the language on each lookup so settings take effect immediately.
+private enum Translations {
+  static let english: [String: String] =
+    [
+      "通用": "General", "权限": "Permissions", "用量": "Usage", "灵动岛": "Island",
       "关于": "About", "设置": "Settings", "打开设置": "Open Settings",
       "提供商": "Providers", "%d 个已启用": "%d enabled", "管理提供商": "Manage Providers",
       "强调色": "Accent Color", "设置提供商强调色": "Set provider accent color",
@@ -30,6 +44,7 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "已显示": "Visible", "已隐藏": "Hidden", "设置…": "Settings…", "退出 IsLandToken": "Quit IsLandToken",
       "演示模式": "Demo Mode", "本地优先 · 原生 macOS": "Local-first · Native macOS",
       "演示模式：以下额度和趋势均为示例": "Demo mode: quotas and trends below are examples.",
+      "正在使用默认数据预览额度和趋势": "Previewing quotas and trends with default data",
       "刘海区域": "Notch Area", "Mac 刘海区域": "Mac Notch Area",
       "虚线为 Mac 刘海区域": "Dashed outline: Mac notch area",
       "实时预览": "LIVE PREVIEW", "示例": "Demo", "预览": "Preview", "与你的灵动岛同步": "Synced with your Island",
@@ -50,6 +65,7 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "顶部偏移": "Top Offset", "详情显示方式": "Detail Display", "额度显示方式": "Quota Display",
       "使用额度": "Used Quota", "剩余额度": "Remaining Quota",
       "重置时间显示方式": "Reset Time Display", "倒计时": "Countdown", "日期与时间": "Date & Time",
+      "使用默认数据预览样式": "Preview with Default Data", "默认数据": "Default data",
       "使用演示数据预览样式": "Preview with Demo Data", "演示剩余额度": "Demo Remaining Quota", "随机数据": "Random Data",
       "平台": "Provider", "额度 / 模型": "Quota / Model", "显示样式": "Display Style", "配色": "Color",
       "显示平台图标": "Show Provider Icon", "显示平台名称": "Show Provider Name",
@@ -63,6 +79,45 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "手动": "Manual", "网页": "Web", "本机": "Local", "手动 Cookie": "Manual Cookie",
       "已配置": "Configured", "保存": "Save", "清除": "Clear",
       "登录 GitHub": "Sign In to GitHub", "打开 GitHub 授权页": "Open GitHub Authorization", "取消登录": "Cancel Sign-in",
+      "正在请求 GitHub 设备码…": "Requesting a GitHub device code…",
+      "设备码已复制，请在 GitHub 授权页粘贴。": "Device code copied. Paste it on GitHub’s authorization page.",
+      "请在 GitHub 授权页输入上方设备码，完成后将自动刷新。": "Enter the code above on GitHub. Usage will refresh after authorization.",
+      "GitHub 已授权。": "GitHub authorized.",
+      "钥匙串权限": "Keychain Access",
+      "重新授权": "Reauthorize",
+      "重新授权 %@？": "Reauthorize %@?",
+      "取消": "Cancel",
+      "继续": "Continue",
+      "尚未验证": "Not verified yet",
+      "正在验证…": "Verifying…",
+      "需要授权": "Authorization required",
+      "已验证，可读取 Claude 登录凭据": "Verified access to Claude credentials",
+      "无法确认钥匙串权限": "Unable to verify Keychain access",
+      "已取消授权": "Authorization canceled",
+      "未找到凭据，请先登录 Claude Code": "No credentials found. Sign in to Claude Code first.",
+      "未获授权，请解锁钥匙串后重试": "Access denied. Unlock the keychain and try again.",
+      "请退出演示模式并等待刷新结束后重试": "Exit demo mode and wait for refresh to finish before retrying.",
+      "浏览器授权流程完成，额度已刷新": "Browser authorization finished and quota refreshed",
+      "将验证能否读取 Claude Code 的钥匙串凭据。已允许访问时，macOS 可能不会再次弹窗。": "Check access to Claude Code credentials in Keychain. macOS may skip the prompt if access was already granted.",
+      "将通过 CodexBar 重新导入该提供商的浏览器登录状态并刷新额度。已允许访问或无需钥匙串时，macOS 可能不会弹窗。": "CodexBar will reimport this provider’s browser sign-in and refresh quota. macOS may skip the prompt if access is already granted or Keychain is unnecessary.",
+      "显示本次运行的验证结果。浏览器验证仅反映登录状态导入和额度刷新结果，不代表永久授权。": "Results are for this session. Browser checks report sign-in import and quota refresh outcomes only. They cannot confirm permanent access.",
+      "请退出演示模式后再授权。": "Exit demo mode to authorize access.",
+      "%@ · 浏览器": "%@ · Browser",
+      "部分浏览器授权选项不可用，请检查 CodexBar 和提供商配置。": "Some browser options are unavailable. Check CodexBar and provider settings.",
+      "无法确认浏览器授权结果，请检查 CodexBar 版本。": "Unable to verify browser authorization. Check your CodexBar version.",
+      "浏览器授权已跳过，请将 Cookie 模式设为自动。": "Browser authorization skipped. Set Cookie Mode to Automatic.",
+      "CodexBar 已禁用钥匙串访问，请在 CodexBar 设置中开启。": "Enable Keychain access in CodexBar settings.",
+      "钥匙串访问受阻，请重新授权并在系统提示中允许访问。": "Keychain access blocked. Reauthorize and allow access when prompted.",
+      "浏览器会话访问被拒绝，请检查访问权限。": "Browser session access denied. Check permissions.",
+      "无法连接提供商，请检查网络后重试。": "Provider unreachable. Check your network and retry.",
+      "无法读写浏览器登录缓存，请检查 CodexBar 配置。": "Cannot read or save the session cache. Check CodexBar settings.",
+      "未验证到有效的 WorkBuddy 网页登录，请在 Chrome 中登录后重新授权。": "No valid WorkBuddy website session verified. Sign in using Chrome and reauthorize.",
+      "自动模式只检查 Chrome 的 WorkBuddy 网页登录。请登录后返回此处重试，桌面客户端登录无法替代。": "Automatic mode checks only the WorkBuddy website in Chrome. Sign in there and retry here. Desktop sign-in alone is insufficient.",
+      "浏览器": "Browser",
+      "用于打开提供商登录页和用量页。自动采集支持的浏览器由各提供商决定。": "Opens provider sign-in and usage pages. Supported browsers for automatic collection vary by provider.",
+      "用 %@ 打开 %@": "Open %2$@ in %1$@",
+      "未找到 %@，请安装或选择其他浏览器。": "%@ was not found. Install it or choose another browser.",
+      "无法使用 %@ 打开网页。": "Could not open the page in %@.",
       "授权浏览器并刷新": "Authorize Browser and Refresh",
       "Qoder 中国站请粘贴包含 qoder.com.cn 的单行 cURL 请求。": "For Qoder China, paste a single-line cURL request that includes qoder.com.cn.",
       "使用此提供商的本机登录或环境配置。": "Uses this provider’s local sign-in or environment configuration.",
@@ -74,8 +129,7 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "弹窗中显示卡片": "Show Card in Popup",
       "%.0f%% %@": "%.0f%% %@",
       "通过 CodexBar 读取此提供商当前可用的额度数据。": "Reads quota data currently available from this provider through CodexBar.",
-      "优先读取本机 Codex 登录；失败时回退到 CodexBar。": "Prefer locally signed-in Codex credentials; fall back to CodexBar.",
-      "优先读取本机 Claude 登录；失败时回退到 CodexBar。": "Prefer locally signed-in Claude credentials; fall back to CodexBar.",
+      "优先使用 CodexBar，仅在找不到采集器时直连。": "Use CodexBar first. Connect directly only when no collector is available.",
       "通过本机安装或捆绑的 CodexBar 采集。": "Collected through locally installed or bundled CodexBar.",
       "暂无额度数据。请在 CodexBar 登录或配置此提供商后刷新。": "No quota data yet. Sign in or configure this provider in CodexBar, then refresh.",
       "暂无额度数据。请确认已在本机完成平台登录后刷新。": "No quota data. Sign in on this Mac, then refresh.",
@@ -106,7 +160,6 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "导出 CSV": "Export CSV", "Token 与费用": "Tokens & Costs", "读取中…": "Loading…", "读取费用记录": "Load Cost Records",
       "这里显示已消耗的 Token 与估算费用，不表示剩余订阅额度。费用由 CodexBar 根据平台或本地会话记录计算；缺失值显示 —。": "Shows consumed Tokens and estimated costs, not remaining subscription quota. CodexBar calculates costs from provider or local session records; missing values show —.",
       "本地额度采集不读取 Token 与费用记录；缺失值显示 —。": "Local quota collection does not read Token or cost records; missing values show —.",
-      "额度优先从本机已有登录凭据读取；其他平台可通过 CodexBar 本地采集。": "Quota is read first from credentials already signed in on this Mac; other providers can be collected through CodexBar.",
       "今日 Token": "Today Tokens", "今日估算 USD": "Today Est. USD", "近 30 天 Token": "30-day Tokens", "近 30 天 USD": "30-day USD",
       "此提供商当前未提供 Token 与费用数据。": "This provider currently does not provide Token or cost data.",
       "界面语言": "Interface Language", "登录时启动": "Launch at Login", "启动时打开设置": "Open Settings at Launch",
@@ -115,13 +168,16 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "音乐播放中": "Music playing",
       "弹窗动画": "Popup Animation", "弹出": "Pop Out",
       "额外用量": "Extra Usage", "余额：%@": "Balance: %@",
+      "已用额度": "Credits used",
       "预付余额": "Prepaid Balance",
       "工作区个人支出限额": "Workspace Personal Spending Limit",
       "%@ 剩余": "%@ remaining", "刻度 %@": "Scale %@",
       "花开": "Bloom",
       "系统音频动画": "System Audio Animation",
       "条形音频": "Audio Bars",
+      "倒映条形": "Reflected Bars",
       "短线音频": "Audio Lines",
+      "倒映短线": "Reflected Lines",
       "音符跳动": "Bouncing Notes",
       "折线音频": "Audio Polyline",
       "授权系统音频后，音乐、视频、通话等输出声音都会触发动画。静音时自动隐藏。此功能需要 macOS 14.2 或更新版本。": "With system audio permission, music, videos, calls and other audio output trigger the animation. It hides during silence. Requires macOS 14.2 or later.",
@@ -175,7 +231,6 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "刷新时只能启用一种动画；发光闪烁只作用于灵动岛下方和两侧边框。": "Only one refresh animation can be enabled. Glow affects only the Island bottom and side edges.",
       "橙色、红色档位直接预览对应告警颜色。": "Orange and red presets preview their matching alert colors.",
       "橙色、红色档位直接预览对应告警颜色；选择随机数据可为各平台生成不同的额度与趋势，再次点击可重新生成。": "Orange and red presets preview their matching alert colors. Random Data generates distinct quotas and trends for each provider; click it again to regenerate.",
-      "额度和样式均可多选，各至少保留一项。每项额度按勾选顺序显示所选样式。": "Select at least one quota and one style. Each quota shows the selected styles in the order you choose them.",
       "%@（暂无数据）": "%@ (no data)", "剩余 %d%%": "%d%% remaining",
       "通知": "Notifications", "通知时机": "When to Notify",
       "提醒": "Alerts", "庆祝": "Celebrations", "警告": "Warning", "严重": "Critical",
@@ -187,6 +242,11 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "刷新时检查到期前 1 天和 1 小时两个提醒时段。": "Check on refresh for reminders one day and one hour before expiration.",
       "周额度仍有剩余时，在重置前提醒。": "Remind before reset when weekly quota remains.",
       "显示屏幕文字提醒": "Show On-screen Text Alerts", "重置时播放彩带": "Confetti on Reset", "两者": "Both",
+      "预览通知提醒": "Preview System Notification",
+      "IsLandToken 通知预览": "IsLandToken Notification Preview",
+      "这是一条测试通知，不会改变你的额度或提醒设置。": "This test notification leaves your quota and alert settings unchanged.",
+      "测试通知已发送。": "Test notification sent.",
+      "测试通知发送失败：%@": "Could not send test notification: %@",
       "预览屏幕文字提醒": "Preview On-screen Text Alert", "屏幕文字提醒预览": "On-screen Text Alert Preview",
       "调试": "Debug", "显示调试菜单": "Show Debug Menu",
       "%@ 登录凭据过期": "%@ Sign-in Expired", "%@ 节奏预警": "%@ Pace Alert",
@@ -211,7 +271,7 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "先运行 claude 登录；支持凭据文件、钥匙串和 CodexBar。": "Run claude login first; credential files, Keychain, and CodexBar are supported.",
       "在 Antigravity 登录并保持运行，或在 CodexBar 配置 Google 账号。": "Sign in to Antigravity and keep it running, or configure a Google account in CodexBar.",
       "在 CodexBar 中完成此平台的登录与数据源配置。": "Finish this provider's sign-in and data-source setup in CodexBar.",
-      "关闭": "Off", "数字翻页": "Digit Flip", "流星划过": "Meteor", "发光闪烁": "Glow", "呼吸闪点": "Sparkle", "雷达扫描": "Radar", "像素汇聚": "Pixels", "能量波纹": "Waves", "数据雨": "Data Rain", "随机": "Random",
+      "关闭": "Off", "原生样式动画": "Native Animation", "流星划过": "Meteor", "发光闪烁": "Glow", "呼吸闪点": "Sparkle", "雷达扫描": "Radar", "像素汇聚": "Pixels", "能量波纹": "Waves", "数据雨": "Data Rain", "随机": "Random",
       "%@ 分钟": "%@ min", "自适应 · 活跃 · %@ 分钟": "Adaptive · Active · %@ min",
       "自适应 · 空闲 · %@ 分钟": "Adaptive · Idle · %@ min", "橙色 · 15%": "Orange · 15%", "红色 · 3%": "Red · 3%",
       "未连接": "Not connected", "演示数据": "Demo data", "直接读取 · OAuth": "Direct · OAuth",
@@ -273,15 +333,9 @@ func T(_ key: String, _ arguments: CVarArg...) -> String {
       "新版启动失败，旧版已恢复，但自动重启失败。请手动打开 %@。 %@": "The new version failed to start. The previous version was restored but could not be reopened automatically. Open %@ manually. %@",
       "执行 %@ 超时。": "Timed out running %@.", "%@ 执行失败。": "%@ failed to run.",
       "%@ 执行失败：%@": "%@ failed to run: %@"
-    ][key] ?? key
-  } else {
-    translated = key
-  }
-  return arguments.isEmpty ? translated : String(format: translated, arguments: arguments)
-}
+    ]
 
-func L(_ key: String, _ arguments: CVarArg...) -> String {
-  let translated =
+  static let popupChinese: [String: String] =
     [
       "usage_percent_suffix_left": "剩余", "usage_percent_suffix_used": "已用",
       "On pace": "进度正常", "%d%% in deficit": "超额 %d%%", "%d%% in reserve": "结余 %d%%",
@@ -292,15 +346,13 @@ func L(_ key: String, _ arguments: CVarArg...) -> String {
       "Limit Reset Credits": "限额重置卡", "Copied": "已复制", "Copy": "复制", "Copy error": "复制错误", "Refreshing": "刷新中",
       "quota_warnings_title": "额度告警", "weekly_progress_work_days_title": "工作日刻度",
       "Pace: %@ · %@": "进度：%@ · %@", "Pace: %@": "进度：%@", "%@ %@": "%@ %@", "%@ · %@": "%@ · %@",
-    ][key] ?? key
-  if UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue {
-    let format = [
+    ]
+
+  static let popupEnglish: [String: String] =
+    [
       "usage_percent_suffix_left": "left", "usage_percent_suffix_used": "used",
       "quota_warnings_title": "Quota alerts", "weekly_progress_work_days_title": "Workday markers",
-    ][key] ?? key
-    return arguments.isEmpty ? format : String(format: format, arguments: arguments)
-  }
-  return arguments.isEmpty ? translated : String(format: translated, arguments: arguments)
+    ]
 }
 
 struct MenuCardLiveSubtitle {

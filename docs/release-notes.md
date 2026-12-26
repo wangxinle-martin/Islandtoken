@@ -1,3 +1,21 @@
+## IsLandToken 0.6.5(1)
+
+### 中文
+
+- 同步 CodexBar CLI 0.88.3，扩展至 120 个提供商（新增 Google AI Ultra、Higgsfield、Lumo、Meshy 等图标与元数据），并更新应用图标与菜单栏图标。
+- 优化灵动岛展开弹窗的纵向间距使其更紧凑，最近本地采样扩展显示至 6 条，并按提供商数量自适应弹窗宽度。
+- 改进设置窗口交互、应用更新安装流程与 release 构建打包校验。
+
+> 支持 Apple Silicon 和 macOS 14+。此版本采用临时签名，未进行 Apple 公证。
+
+### English
+
+- Sync CodexBar CLI 0.88.3 with 120 providers (adding Google AI Ultra, Higgsfield, Lumo, Meshy icons and metadata) and refresh the app and menu bar icons.
+- Tighten vertical spacing in the expanded Island popup, show up to 6 recent local samples, and scale popup width with the number of Island providers.
+- Refine Settings window interactions, the in-app update installer flow, and release-only DMG packaging checks.
+
+> Supports Apple Silicon and macOS 14+. This build is ad hoc signed and has not been notarized by Apple.
+
 ## IsLandToken 0.6.4(1)
 
 ### 中文

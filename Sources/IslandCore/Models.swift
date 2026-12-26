@@ -20,7 +20,7 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
   case futureagi, devpass, atlascloud, vercel, llmman, xkiro, museai, lithosai, workbuddy, tavily
   case linkup, tinyapi, exa, cosmic, aerostack, sailresearch, sofya, fal, flora, parallel
   case claudeplatform, munito, traecn, chatbox, abliteration, opendesign, siliconflow, tripo
-  case googledeveloper, trustedrouter, morse
+  case googledeveloper, trustedrouter, morse, meshy, higgsfield, googleaiultra, lumo
   // Decode existing local preferences and readings that reference the retired provider.
   case crof
 
@@ -31,6 +31,7 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
   }
   // Display names follow the bundled CodexBar collector's provider catalog.
   private static let displayNames: [Provider: String] = [
+    .cursor: "Grok Build", .googleaiultra: "Google AI Ultra", .lumo: "Proton Lumo",
     .openai: "OpenAI", .azureOpenAI: "Azure OpenAI", .clinepass: "ClinePass",
     .opencode: "OpenCode", .opencodego: "OpenCode Go", .alibabaTokenPlan: "Alibaba Token Plan",
     .qwenCloud: "Qwen Cloud", .factory: "Droid", .zai: "z.ai / GLM", .minimax: "MiniMax",
@@ -55,33 +56,134 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
   public var supportsCost: Bool { false }
   public var hint: String {
     switch self {
-    case .codex: "优先读取本机 Codex 登录；失败时回退到 CodexBar。"
-    case .claude: "优先读取本机 Claude 登录；失败时回退到 CodexBar。"
+    case .codex, .claude: "优先使用 CodexBar，仅在找不到采集器时直连。"
     default: "通过本机安装或捆绑的 CodexBar 采集。"
     }
   }
-  public var dashboard: URL {
-    let address =
-      switch self {
-      case .codex: "https://chatgpt.com/codex/settings/usage"
-      case .openai: "https://platform.openai.com/usage"
-      case .claude: "https://claude.ai/settings/usage"
-      case .antigravity: "https://antigravity.google/"
-      case .gemini: "https://aistudio.google.com/"
-      case .cursor: "https://cursor.com/dashboard"
-      case .copilot: "https://github.com/settings/copilot"
-      case .qoder: "https://qoder.com/account/usage"
-      case .morse: "https://console.trymorse.ai"
-      default: "https://github.com/steipete/CodexBar"
-      }
-    return URL(string: address)!
-  }
-  public var defaultColorHex: String {
-    String(format: "#%06X", Self.defaultColors[self] ?? 0x28B6A8)
+  public var dashboard: URL? {
+    Self.dashboardAddresses[self].flatMap { URL(string: $0) }
   }
 
-  // Default branding colors from CodexBar v0.86.0. Stored accent overrides take precedence.
-  private static let defaultColors: [Provider: UInt32] = [
+  // Public dashboard destinations from CodexBar v0.88.3 and local provider homepages.
+  private static let dashboardAddresses: [Provider: String] = [
+    .kimi: "https://www.kimi.com",
+    .codex: "https://chatgpt.com/settings/usage?tab=overview",
+    .openai: "https://platform.openai.com/usage",
+    .azureOpenAI: "https://ai.azure.com",
+    .claude: "https://platform.claude.com/usage",
+    .clinepass: "https://app.cline.bot/dashboard/subscription?personal=true",
+    .cursor: "https://cursor.com/dashboard?tab=usage",
+    .opencode: "https://opencode.ai/auth",
+    .opencodego: "https://opencode.ai/auth",
+    .alibabaCodingPlan: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan#/efm/coding_plan",
+    .alibabaTokenPlan: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=plan#/efm/subscription/token-plan",
+    .qwenCloud: "https://home.qwencloud.com",
+    .factory: "https://app.factory.ai/settings/billing",
+    .fireworks: "https://app.fireworks.ai",
+    .gemini: "https://gemini.google.com",
+    .antigravity: "https://antigravity.google/",
+    .copilot: "https://github.com/settings/copilot",
+    .devin: "https://app.devin.ai",
+    .zai: "https://z.ai/manage-apikey/coding-plan/personal/my-plan",
+    .minimax: "https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3",
+    .manus: "https://manus.im",
+    .kilo: "https://app.kilo.ai/usage",
+    .kiro: "https://app.kiro.dev/account/usage",
+    .vertexai: "https://console.cloud.google.com/vertex-ai",
+    .augment: "https://app.augmentcode.com/account/subscription",
+    .moonshot: "https://platform.moonshot.ai/console/account",
+    .amp: "https://ampcode.com/settings/usage",
+    .t3chat: "https://t3.chat/settings/customization",
+    .langdock: "https://app.langdock.com/settings/account/usage",
+    .ollama: "https://ollama.com/settings",
+    .openrouter: "https://openrouter.ai/activity",
+    .elevenlabs: "https://elevenlabs.io/app/developers/usage",
+    .warp: "https://docs.warp.dev/reference/cli/api-keys",
+    .windsurf: "https://windsurf.com/subscription/usage",
+    .perplexity: "https://www.perplexity.ai/account/usage",
+    .mimo: "https://platform.xiaomimimo.com/#/console/balance",
+    .doubao: "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?LLM=%7B%7D&advancedActiveKey=subscribe",
+    .sakana: "https://console.sakana.ai/billing",
+    .abacusai: "https://apps.abacus.ai/chatllm/admin/compute-points-usage",
+    .mistral: "https://admin.mistral.ai/organization/usage",
+    .deepseek: "https://platform.deepseek.com/usage",
+    .deepinfra: "https://deepinfra.com/dash",
+    .codebuff: "https://www.codebuff.com/usage",
+    .venice: "https://venice.ai/settings/api",
+    .commandcode: "https://commandcode.ai/studio",
+    .qoder: "https://qoder.com/account/usage",
+    .stepfun: "https://platform.stepfun.com/plan-usage",
+    .bedrock: "https://console.aws.amazon.com/bedrock",
+    .grok: "https://grok.com/?_s=usage",
+    .groqcloud: "https://console.groq.com/dashboard/usage",
+    .aixy: "https://dash.aixy-gateway.com",
+    .deepgram: "https://console.deepgram.com/project/",
+    .soniox: "https://console.soniox.com",
+    .poe: "https://poe.com/api/keys",
+    .chutes: "https://chutes.ai",
+    .neuralwatt: "https://portal.neuralwatt.com/dashboard",
+    .helmcode: "https://cloud.helmcode.com/dashboard",
+    .clawrouter: "https://clawrouter.openclaw.ai/dashboard/access",
+    .longcat: "https://longcat.chat/platform/",
+    .zenmux: "https://zenmux.ai/platform/management",
+    .aiand: "https://console.aiand.com",
+    .zoommate: "https://zoommate.zoom.us/#/?settings=credit-usage",
+    .xai: "https://console.x.ai",
+    .xapi: "https://console.x.com",
+    .notion: "https://app.notion.com/",
+    .ibmbob: "https://bob.ibm.com",
+    .nous: "https://portal.nousresearch.com/usage",
+    .muse: "https://dev.meta.ai",
+    .coderabbit: "https://app.coderabbit.ai",
+    .replicate: "https://replicate.com/account/billing",
+    .huggingface: "https://huggingface.co/settings/billing",
+    .raycast: "https://www.raycast.com/settings",
+    .pi: "https://github.com/earendil-works/pi",
+    .v0: "https://v0.app/settings/billing",
+    .typesafe: "https://console.typesafe.ai/usage",
+    .hyper: "https://hyper.charm.land",
+    .gitkraken: "https://gitkraken.dev/account#ai-usage",
+    .futureagi: "https://app.futureagi.com/dashboard/settings/usage-summary",
+    .devpass: "https://devpass.llmgateway.io/dashboard",
+    .atlascloud: "https://www.atlascloud.ai/console",
+    .vercel: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway",
+    .xkiro: "https://xkiro.com",
+    .museai: "https://muse.ai/?settings_tab=general",
+    .lithosai: "https://console.lithosai.cloud",
+    .workbuddy: "https://www.workbuddy.cn/profile/plans-usage",
+    .tavily: "https://app.tavily.com",
+    .linkup: "https://app.linkup.so/organization/billing",
+    .tinyapi: "https://tinyapi.rest/dashboard",
+    .exa: "https://dashboard.exa.ai/api-keys",
+    .cosmic: "https://app.cosmicjs.com",
+    .aerostack: "https://app.aerostack.dev/settings/billing",
+    .sailresearch: "https://app.sailresearch.com",
+    .sofya: "https://sofya.co/dashboard",
+    .fal: "https://fal.ai/dashboard/billing",
+    .flora: "https://app.flora.ai",
+    .parallel: "https://platform.parallel.ai",
+    .claudeplatform: "https://platform.claude.com/settings/billing",
+    .munito: "https://console.munito.ai",
+    .traecn: "https://www.trae.cn/dashboard#usage",
+    .chatbox: "https://chatboxai.app",
+    .abliteration: "https://abliteration.ai",
+    .opendesign: "https://open-design.ai/cloud/dashboard",
+    .siliconflow: "https://cloud.siliconflow.cn",
+    .tripo: "https://developers.tripo3d.ai/en/billing",
+    .googledeveloper: "https://me.developers.google.com/benefits",
+    .trustedrouter: "https://trustedrouter.com/console",
+    .meshy: "https://www.meshy.ai/developers/keys",
+    .higgsfield: "https://higgsfield.ai/me/settings",
+    .googleaiultra: "https://aistudio.google.com/docs/google-ai-plan-in-other-apps",
+    .lumo: "https://lumo.proton.me/docs/api#api-usage",
+    .morse: "https://console.trymorse.ai",
+  ]
+  public var defaultColorHex: String {
+    Self.defaultColors[self] ?? "#28B6A8"
+  }
+
+  // Default branding colors from CodexBar v0.88.3. Stored accent overrides take precedence.
+  private static let defaultColors: [Provider: String] = [
     .codex: 0x49A3B0, .openai: 0x0F826E, .azureOpenAI: 0x0078D4, .claude: 0xCC7C5E,
     .clinepass: 0x5487C8, .cursor: 0xF54E00, .opencode: 0x3B82F6, .opencodego: 0x3B82F6,
     .alibabaCodingPlan: 0xFF6A00, .alibabaTokenPlan: 0xFF6A00, .qwenCloud: 0x615CED,
@@ -110,8 +212,12 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
     .fal: 0x7C3AED, .flora: 0x111111, .parallel: 0x1D1C1A, .claudeplatform: 0xCC7C5E,
     .munito: 0x702CF6, .traecn: 0x4D7CFE, .chatbox: 0x228BE6, .abliteration: 0x1B1B1B,
     .opendesign: 0x202020, .siliconflow: 0x6E29F5, .tripo: 0xF8CF00, .googledeveloper: 0x5B8DEF,
+    .meshy: 0xB3F12A,
+    .higgsfield: 0xC4FF38,
+    .googleaiultra: 0x4285F4,
+    .lumo: 0x6D4AFF,
     .trustedrouter: 0xA9CDB9, .morse: 0x44566B,
-  ]
+  ].mapValues { (color: UInt32) in String(format: "#%06X", color) }
 }
 
 public enum ChartStyle: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -155,7 +261,7 @@ public enum IslandSideVisibility: String, CaseIterable, Codable, Identifiable, S
 public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, Sendable {
   case none = "关闭"
   case random = "随机"
-  case digitFlip = "数字翻页"
+  case native = "原生样式动画"
   case meteor = "流星划过"
   case glow = "发光闪烁"
   case sparkle = "呼吸闪点"
@@ -168,6 +274,7 @@ public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, 
     let container = try decoder.singleValueContainer()
     let value = try container.decode(String.self)
     switch value {
+    case "数字翻页": self = .native
     case "向右扫描", "电路脉冲", "双星环绕", "闪点", "闪电": self = .sparkle
     default:
       guard let style = Self(rawValue: value) else {
@@ -183,14 +290,18 @@ public enum MusicWaveStyle: String, CaseIterable, Codable, Identifiable, Sendabl
   case off = "关闭"
   case random = "随机"
   case bars = "动画1"
+  case reflectedBars = "动画6"
   case shortLines = "动画2"
+  case reflectedLines = "动画5"
   case bouncingNotes = "动画3"
   case polyline = "动画4"
   public var id: String { rawValue }
   public var displayName: String {
     switch self {
     case .bars: "条形音频"
+    case .reflectedBars: "倒映条形"
     case .shortLines: "短线音频"
+    case .reflectedLines: "倒映短线"
     case .bouncingNotes: "音符跳动"
     case .polyline: "折线音频"
     case .off, .random: rawValue
@@ -227,7 +338,25 @@ public struct SideConfiguration: Codable, Equatable, Sendable {
     get { styles[0] }
     set { styles = [newValue] }
   }
-  public func displayStyles(revealed: Bool, hasQuota: Bool) -> [ChartStyle] {
+  private var windowStyles: [String: [ChartStyle]] = [:]
+
+  public func isCredit(_ id: String) -> Bool {
+    (provider == .codex && id == Self.codexCreditsID)
+      || (provider == .copilot && id == Self.copilotCreditsID)
+  }
+
+  public func styles(for id: String) -> [ChartStyle] {
+    windowStyles[id] ?? (isCredit(id) ? [.number] : styles)
+  }
+
+  public mutating func setStyles(_ values: [ChartStyle], for id: String) {
+    var seen = Set<ChartStyle>()
+    let valid = values.filter { seen.insert($0).inserted && !(isCredit(id) && $0 == .sparkline) }
+    if !valid.isEmpty { windowStyles[id] = valid }
+  }
+
+  public func displayStyles(for id: String? = nil, revealed: Bool, hasQuota: Bool) -> [ChartStyle] {
+    let styles = id.map { self.styles(for: $0) } ?? self.styles
     if revealed && hasQuota && !styles.contains(.number) {
       return styles + [.number]
     }
@@ -245,13 +374,20 @@ public struct SideConfiguration: Codable, Equatable, Sendable {
   }
   public func displayWindowIDs(reading: UsageReading?) -> [String] {
     guard let reading else { return windowIDs }
+    if provider == .copilot, reading.copilotCredits != nil, reading.windows.isEmpty {
+      return [Self.copilotCreditsID]
+    }
     let selected = Set(windowIDs)
-    let known = reading.windows.map(\.id).filter { selected.contains($0) }
+    var known = reading.windows.compactMap { selected.contains($0.id) ? $0.id : nil }
+    guard known != windowIDs else { return known }
     let knownSet = Set(known)
-    return known + windowIDs.filter { !knownSet.contains($0) }
+    for id in windowIDs where !knownSet.contains(id) {
+      known.append(id)
+    }
+    return known
   }
   private enum CodingKeys: String, CodingKey {
-    case provider, isVisible, windowID, windowIDs, style, styles, accent, showIcon, showName
+    case provider, isVisible, windowID, windowIDs, style, styles, windowStyles, accent, showIcon, showName
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -260,6 +396,11 @@ public struct SideConfiguration: Codable, Equatable, Sendable {
     let legacyID = try c.decodeIfPresent(String.self, forKey: .windowID) ?? "primary"
     let rawStyle = try c.decodeIfPresent(String.self, forKey: .style) ?? "ring"
     style = ChartStyle(rawValue: rawStyle) ?? .number
+    if let overrides = try c.decodeIfPresent([String: [String]].self, forKey: .windowStyles) {
+      for (id, raw) in overrides {
+        setStyles(raw.compactMap(ChartStyle.init(rawValue:)), for: id)
+      }
+    }
     if let rawStyles = try c.decodeIfPresent([String].self, forKey: .styles) {
       styles = rawStyles.compactMap(ChartStyle.init(rawValue:))
     }
@@ -288,6 +429,7 @@ public struct SideConfiguration: Codable, Equatable, Sendable {
     try c.encode(windowIDs, forKey: .windowIDs)
     try c.encode(style, forKey: .style)
     try c.encode(styles, forKey: .styles)
+    if !windowStyles.isEmpty { try c.encode(windowStyles, forKey: .windowStyles) }
     try c.encode(accent, forKey: .accent)
     try c.encode(showIcon, forKey: .showIcon)
     try c.encode(showName, forKey: .showName)
@@ -309,6 +451,10 @@ public struct IslandProviderLayout: Codable, Equatable, Sendable {
   public var left: [Provider] = []
   public var right: [Provider] = []
   public var configurations: [Provider: SideConfiguration] = [:]
+
+  fileprivate func configuration(for provider: Provider) -> SideConfiguration {
+    configurations[provider] ?? SideConfiguration(provider: provider)
+  }
 }
 
 public enum RefreshLowPowerMode: String, Codable, CaseIterable, Sendable {
@@ -518,7 +664,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     refreshMeteor = try c.decodeIfPresent(Bool.self, forKey: .refreshMeteor) ?? refreshMeteor
     refreshAnimation =
       try c.decodeIfPresent(RefreshAnimationStyle.self, forKey: .refreshAnimation)
-      ?? (refreshDigitFlip ? .digitFlip : refreshMeteor ? .meteor : .sparkle)
+      ?? (refreshDigitFlip ? .native : refreshMeteor ? .meteor : .sparkle)
     providerColors = try c.decodeIfPresent([String: String].self, forKey: .providerColors) ?? providerColors
     popupCardOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .popupCardOverrides) ?? [:]
     let legacyMusic = try decoder.container(keyedBy: LegacyMusicKeys.self)
@@ -527,8 +673,12 @@ public struct Preferences: Codable, Equatable, Sendable {
       switch style {
       case "跃动音符", "节拍涟漪", "条形音频可视化", "条形音频":
         musicWaveStyle = .bars
+      case "倒映条形":
+        musicWaveStyle = .reflectedBars
       case "短线音频":
         musicWaveStyle = .shortLines
+      case "倒映短线":
+        musicWaveStyle = .reflectedLines
       case "音符跳动":
         musicWaveStyle = .bouncingNotes
       case "折线音频":
@@ -549,10 +699,9 @@ public struct Preferences: Codable, Equatable, Sendable {
   private var resolvedIslandLayout: IslandProviderLayout {
     if let islandLayout { return islandLayout }
     var layout = IslandProviderLayout()
-    for side in [left, right] {
-      if layout.configurations[side.provider] == nil || side.isVisible {
-        layout.configurations[side.provider] = side
-      }
+    layout.configurations[left.provider] = left
+    if right.provider != left.provider || right.isVisible {
+      layout.configurations[right.provider] = right
     }
     if left.isVisible { layout.left = [left.provider] }
     if right.isVisible && !layout.left.contains(right.provider) { layout.right = [right.provider] }
@@ -570,7 +719,7 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var islandRightProviders: [Provider] { resolvedIslandLayout.right.filter { enabled.contains($0) } }
 
   public func islandConfiguration(for provider: Provider) -> SideConfiguration {
-    resolvedIslandLayout.configurations[provider] ?? SideConfiguration(provider: provider)
+    resolvedIslandLayout.configuration(for: provider)
   }
 
   public mutating func setIslandConfiguration(_ configuration: SideConfiguration) {
@@ -605,11 +754,15 @@ public struct Preferences: Codable, Equatable, Sendable {
   }
 
   public var visibleIslandSides: [SideConfiguration] {
-    (islandLeftProviders + islandRightProviders).map { islandConfiguration(for: $0) }
+    let layout = resolvedIslandLayout
+    return (layout.left + layout.right).compactMap { provider in
+      enabled.contains(provider) ? layout.configuration(for: provider) : nil
+    }
   }
   public var islandHeadlinePlacement: IslandSideVisibility? {
-    let hasLeft = !islandLeftProviders.isEmpty
-    let hasRight = !islandRightProviders.isEmpty
+    let layout = resolvedIslandLayout
+    let hasLeft = layout.left.contains(where: enabled.contains)
+    let hasRight = layout.right.contains(where: enabled.contains)
     if hasLeft && hasRight { return .both }
     if hasLeft { return .left }
     if hasRight { return .right }
@@ -631,11 +784,15 @@ public struct Preferences: Codable, Equatable, Sendable {
     popupCardOverrides[provider.rawValue] = visible
   }
   public var popupProviders: [Provider] {
-    (visibleIslandSides.map(\.provider) + enabled).reduce(into: []) { providers, provider in
-      if showsPopupCard(for: provider), !providers.contains(provider) {
-        providers.append(provider)
-      }
+    // Island cards are visible by default. Other enabled providers must opt in.
+    var seen = Set<Provider>()
+    let island = visibleIslandSides.map(\.provider).filter {
+      seen.insert($0).inserted && popupCardOverrides[$0.rawValue] != false
     }
+    let additional = enabled.filter {
+      popupCardOverrides[$0.rawValue] == true && seen.insert($0).inserted
+    }
+    return island + additional
   }
 
   public var providersToFetch: [Provider] {
@@ -675,15 +832,15 @@ public struct Preferences: Codable, Equatable, Sendable {
     criticalPercent = min(50, max(1, criticalPercent.isFinite ? criticalPercent : 5))
     // The island can only display providers that have been explicitly enabled.
     // Preserve legacy side selections by enabling them during migration.
+    var available = Set(enabled)
     if islandLayout == nil {
-      enabled.append(left.provider)
-      enabled.append(right.provider)
+      available.insert(left.provider)
+      available.insert(right.provider)
     }
-    enabled = Provider.allCases.filter { enabled.contains($0) }
+    enabled = Provider.allCases.filter(available.contains)
     if var layout = islandLayout {
-      var seen = Set<Provider>()
-      layout.left = layout.left.filter { enabled.contains($0) && seen.insert($0).inserted }
-      layout.right = layout.right.filter { enabled.contains($0) && seen.insert($0).inserted }
+      layout.left = layout.left.filter { available.remove($0) != nil }
+      layout.right = layout.right.filter { available.remove($0) != nil }
       islandLayout = layout
     }
     if !isIslandVisible { showMenuBarIcon = true }
@@ -718,10 +875,11 @@ public struct QuotaWindow: Codable, Identifiable, Equatable, Sendable {
     self.nextRegenPercent = nextRegenPercent
   }
   public var remainingPercent: Double? {
-    usedPercent.flatMap { $0.isFinite ? min(100, max(0, 100 - $0)) : nil }
+    percent(remaining: true)
   }
   public func percent(remaining: Bool) -> Double? {
-    remaining ? remainingPercent : usedPercent.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
+    guard let usedPercent, usedPercent.isFinite else { return nil }
+    return min(100, max(0, remaining ? 100 - usedPercent : usedPercent))
   }
 }
 public struct ResetCredit: Codable, Sendable {
@@ -744,6 +902,30 @@ public struct UsageReading: Codable, Sendable {
   public var source: String
   public var plan: String?
   public var accountEmail: String?
+  public var accountLabel: String?
+  public var displayAccount: String? {
+    for case let value? in [accountEmail, accountLabel] {
+      let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !name.isEmpty { return name }
+    }
+    return nil
+  }
+  public struct CopilotCredits: Codable, Equatable, Sendable {
+    public var amount: Double?
+    public var total: Double?
+    public let used: String
+    public let caption: String
+    public let reset: String?
+
+    public init(amount: Double?, total: Double?, used: String, caption: String, reset: String?) {
+      self.amount = amount
+      self.total = total
+      self.used = used
+      self.caption = caption
+      self.reset = reset
+    }
+  }
+  public var copilotCredits: CopilotCredits?
   public var credits: Double?
   public var prepaidBalance: ProviderPrepaidBalance?
   public var error: String?
@@ -761,6 +943,10 @@ public struct UsageReading: Codable, Sendable {
     self.credits = credits
     self.error = error
   }
+  public var popupWindows: [QuotaWindow] {
+    windows
+  }
+
   public func window(_ id: String) -> QuotaWindow? { windows.first { $0.id == id } }
   public func stale(now: Date = Date(), refreshMinutes: Int) -> Bool {
     error != nil || now.timeIntervalSince(updatedAt) > Double(refreshMinutes * 120)
@@ -795,6 +981,8 @@ public struct CostReading: Codable, Sendable {
 }
 
 public enum IslandGeometry {
+  public static let screenEdgeInset = 24.0
+
   public static func menuHeight(safeTop: Double, visibleDelta: Double, statusBar: Double) -> Double
   {
     let measured = visibleDelta - 1
@@ -812,7 +1000,7 @@ public enum IslandGeometry {
     horizontalOffset: Double,
     screenWidth: Double,
     islandWidth: Double,
-    edgeInset: Double = 24
+    edgeInset: Double = IslandGeometry.screenEdgeInset
   ) -> Double {
     let desired = notchLeft - leadingContentWidth + horizontalOffset
     let minimum = edgeInset

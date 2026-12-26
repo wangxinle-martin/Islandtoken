@@ -1,5 +1,6 @@
 // Adapted from steipete/CodexBar, MIT, revision 928166f899471bbdcb72210641cdec91324d0154.
 import CoreGraphics
+import IslandCore
 
 enum UsageMenuCardLayout {
   static let horizontalPadding: CGFloat = 20
@@ -18,12 +19,12 @@ enum UsageMenuCardLayout {
   /// retaining room for the 13pt AppKit button labels and first-click target.
   static let actionAreaContentHeight: CGFloat = 36
   static let actionAreaReservedHeight: CGFloat = actionAreaContentHeight + popupBottomSafetyPadding
-  static let headerOnlyVerticalPadding: CGFloat = 6
-  static let headerContentSpacing: CGFloat = 6
-  static let sectionTopPadding: CGFloat = 6
-  static let usageSectionTopPadding: CGFloat = 10
-  static let sectionBottomPadding: CGFloat = 6
-  static let headerLineSpacing: CGFloat = 4
+  static let headerOnlyVerticalPadding: CGFloat = 4
+  static let headerContentSpacing: CGFloat = 4
+  static let sectionTopPadding: CGFloat = 4
+  static let usageSectionTopPadding: CGFloat = 6
+  static let sectionBottomPadding: CGFloat = 4
+  static let headerLineSpacing: CGFloat = 2
   static let headerColumnSpacing: CGFloat = 12
 
   static var postHeaderDividerContentSpacing: CGFloat {
@@ -37,6 +38,7 @@ enum UsageMenuCardLayout {
     providerCount: Int, compactWidth: CGFloat, screenWidth: CGFloat, baseline: CGFloat
   ) -> CGFloat {
     let cardsWidth = columnWidth * CGFloat(max(1, providerCount))
-    return min(screenWidth - 48, max(compactWidth, baseline, cardsWidth))
+    let availableWidth = max(0, screenWidth - 2 * CGFloat(IslandGeometry.screenEdgeInset))
+    return min(availableWidth, max(compactWidth, baseline, cardsWidth))
   }
 }

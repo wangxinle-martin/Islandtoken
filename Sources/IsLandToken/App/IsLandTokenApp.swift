@@ -30,36 +30,36 @@ struct IsLandTokenApp: App {
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   var body: some Scene {
     MenuBarExtra(isInserted: $store.preferences.showMenuBarIcon) {
+      let sides = store.preferences.visibleIslandSides
       Group {
-      Button(T("打开设置")) { delegate.showDashboard() }.keyboardShortcut("o")
-      Button(T("展开 / 收起灵动岛")) { delegate.island?.toggleExpanded() }
-        .disabled(store.preferences.islandHeadlinePlacement == nil)
-      Button(T(store.refreshing ? "正在同步…" : "立即刷新")) {
-        Task {
-          await store.refresh()
-          store.schedule()
+        Button(T("打开设置")) { delegate.showDashboard() }.keyboardShortcut("o")
+        Button(T("展开 / 收起灵动岛")) { delegate.island?.toggleExpanded() }
+          .disabled(sides.isEmpty)
+        Button(T(store.refreshing ? "正在同步…" : "立即刷新")) {
+          Task {
+            await store.refresh()
+            store.schedule()
+          }
+        }.disabled(store.refreshing || store.demoMode).keyboardShortcut("r")
+        Divider()
+        ForEach(Array(sides.enumerated()), id: \.offset) { _, side in
+          let headline = side.headlineText(
+            reading: store.readings[side.provider], remaining: store.preferences.remaining, revealed: true)
+          Text("\(side.provider.name)  \(headline)")
         }
-      }.disabled(store.refreshing || store.demoMode).keyboardShortcut("r")
-      Divider()
-      ForEach(Array(store.preferences.visibleIslandSides.enumerated()), id: \.offset) {
-        _, side in
-        Text(
-          "\(side.provider.name)  \(side.headlineText(reading: store.readings[side.provider], remaining: store.preferences.remaining, revealed: true))"
-        )
-      }
-      Divider()
-      Toggle(T("显示灵动岛"), isOn: $store.preferences.showIsland)
-        .disabled(store.preferences.islandHeadlinePlacement == nil)
-      Button(T("设置…")) { delegate.showDashboard() }.keyboardShortcut(",")
-      Button(T("退出 IsLandToken")) { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Divider()
+        Toggle(T("显示灵动岛"), isOn: $store.preferences.showIsland)
+          .disabled(sides.isEmpty)
+        Button(T("设置…")) { delegate.showDashboard() }.keyboardShortcut(",")
+        Button(T("退出 IsLandToken")) { NSApp.terminate(nil) }.keyboardShortcut("q")
       }
       .id(interfaceLanguage)
     } label: {
       Image(nsImage: IslandIcon.menuBarImage)
-        .renderingMode(.template)
+        .renderingMode(.original)
         .resizable()
         .scaledToFit()
-        .frame(width: 10, height: 9)
+        .frame(width: 20, height: 20)
         .accessibilityLabel("IsLandToken")
     }
     .commands {
@@ -106,10 +106,10 @@ private final class DashboardHostingView: NSHostingView<DashboardView> {
 
   private func removeAutomaticSidebarControls() {
     guard let toolbar = window?.toolbar else { return }
-    for index in toolbar.items.indices.reversed()
-    where toolbar.items[index] is NSTrackingSeparatorToolbarItem
-      || toolbar.items[index].itemIdentifier == .toggleSidebar
-      || toolbar.items[index].itemIdentifier.rawValue == "com.apple.SwiftUI.navigationSplitView.toggleSidebar"
+    for (index, item) in toolbar.items.enumerated().reversed()
+    where item is NSTrackingSeparatorToolbarItem
+      || item.itemIdentifier == .toggleSidebar
+      || item.itemIdentifier.rawValue == "com.apple.SwiftUI.navigationSplitView.toggleSidebar"
     {
       toolbar.removeItem(at: index)
     }
@@ -128,8 +128,7 @@ final class DashboardWindow: NSWindow {
   }
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown, !isKeyWindow {
-      _ = NSRunningApplication.current.activate(
-        options: [.activateAllWindows, .activateIgnoringOtherApps])
+      _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
       makeKeyAndOrderFront(nil)
     }
     if !providerLayoutDrag.handle(event, in: self) {
@@ -147,6 +146,7 @@ private struct NotificationBannerView: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 18)
     HStack(spacing: 12) {
+      IslandIcon(size: 32)
       Text(text)
         .font(.callout.weight(.medium))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,18 +222,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
     // A regular application participates in Command-Tab and the Force Quit list.
     NSApp.setActivationPolicy(.regular)
-    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-      let icon = NSImage(contentsOf: url)
-    {
-      NSApp.applicationIconImage = icon
-    }
+    NSApp.applicationIconImage = IslandIcon.image
     let store = AppStore.shared
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { notification in
       MainActor.assumeIsolated {
         guard let menu = notification.object as? NSMenu,
-          menu.items.contains(where: { $0.title == T("退出 IsLandToken") && $0.keyEquivalent == "q" })
+          menu.items.contains(where: { $0.keyEquivalent == "q" && $0.title == T("退出 IsLandToken") })
         else { return }
         store.menuOpened()
       }
@@ -453,9 +449,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     if dashboard.isMiniaturized { dashboard.deminiaturize(nil) }
     dashboard.contentView?.layoutSubtreeIfNeeded()
     // AppKit transfers key status to Settings while the bounded Island panel stays onscreen.
-    _ = NSRunningApplication.current.activate(
-      options: [.activateAllWindows, .activateIgnoringOtherApps])
-    NSApp.activate(ignoringOtherApps: true)
+    _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
+    NSApp.activate()
     dashboard.makeKeyAndOrderFront(nil)
     finishDashboardPresentation(dashboard)
     // applicationDidBecomeActive is a one-shot edge that can be missed when

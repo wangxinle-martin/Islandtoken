@@ -12,7 +12,7 @@
 ![本地优先](https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E9%87%87%E9%9B%86-%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-30B7A3)
 ![隐私](https://img.shields.io/badge/%E9%9A%90%E7%A7%81-%E6%97%A0%E9%81%A5%E6%B5%8B-30B7A3)
 ![凭据](https://img.shields.io/badge/%E5%87%AD%E6%8D%AE-%E6%9C%AC%E6%9C%BA%E7%99%BB%E5%BD%95%E7%8A%B6%E6%80%81-30B7A3)
-![平台适配](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0%E9%80%82%E9%85%8D-116%20%E4%B8%AA-7B61FF)
+![平台适配](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0%E9%80%82%E9%85%8D-120%20%E4%B8%AA-7B61FF)
 
 [English](README.md) · [中文](README-zh.md)
 
@@ -22,7 +22,7 @@
 
 ## 主要功能
 
-- **多平台额度监控**。可从 116 个提供商条目中选择 Codex、Claude、Antigravity、Gemini、Cursor、GitHub Copilot 等，查看会话和每周剩余额度、重置时间及最近一次成功刷新时间。
+- **多平台额度监控**。可从 120 个提供商条目中选择 Codex、Claude、Antigravity、Gemini、Grok Build（Cursor）、GitHub Copilot 等，查看会话和每周剩余额度、重置时间及最近一次成功刷新时间。
 - **用量回顾**。查看每日趋势，将本地保存的近 30 天记录导出为 CSV。数据源提供相关信息时，还能查看 Token 数量和预估费用。
 - **刷新控制**。支持手动、定时、唤醒后刷新和按活动情况刷新。请求失败时保留上次成功读取的数值，并标记过期数据。
 - **通知提醒**。可按需开启登录过期、低额度、额度耗尽、恢复和重置提醒。
@@ -57,7 +57,7 @@
 
 ![额度与重置时间设置、九种刷新效果和四种系统音频动画](docs/images/island-animations-zh.png)
 
-**刷新动画**在更新额度时播放，每次显示一种效果。可选数字翻页、流星划过、发光闪烁、呼吸闪点、雷达扫描、像素汇聚、能量波纹、数据雨和花开。「发光闪烁」只点亮两侧和底部边框。「花开」会在岛内随机绽放 3～5 朵浅色小花，每朵花的开放时间、位置和大小各不相同。
+**刷新动画**在更新额度时播放，每次显示一种效果。「原生样式动画」会让数字翻页、圆环旋转，并在进度条、分段和趋势图上从左向右显示加载动效。其他效果包括流星划过、发光闪烁、呼吸闪点、雷达扫描、像素汇聚、能量波纹、数据雨和花开。「发光闪烁」只点亮两侧和底部边框。「花开」会在岛内随机绽放 3～5 朵浅色小花，每朵花的开放时间、位置和大小各不相同。
 
 **系统音频动画**需要 macOS 14.2 或更高版本，并需授权采集系统音频。音乐、视频、通话等有声音输出时都会触发动画，无声时自动隐藏。
 
@@ -82,7 +82,7 @@
 
 ## 数据来源与隐私
 
-IsLandToken 优先使用本机已有的 Codex 和 Claude 登录状态。直连失败或其他提供商需要适配器时，可调用本机安装或应用内置的 CodexBar 采集器。各提供商需分别配置，缺失的数值显示为 `—`。
+IsLandToken 按自定义路径、应用内置、本机安装的顺序选择 CodexBar 采集器。仅在没有可用采集器时，Codex 和 Claude 使用直连。各提供商需分别配置，缺失的数值显示为 `—`。
 
 - 设置保存在 `com.wangxinle.IsLandToken` 的 UserDefaults 中。应用将 `readings.json` 和 `history.json` 保存在 `~/Library/Application Support/IsLandToken/`。
 - 缓存记录可能包含账户邮箱。IsLandToken 不发送遥测数据，也不归档访问令牌、原始 API 响应、对话或音频。
@@ -94,7 +94,7 @@ IsLandToken 优先使用本机已有的 Codex 和 Claude 登录状态。直连�
 
 ```sh
 ./script/build_and_run.sh              # 构建并启动
-./script/build_and_run.sh --build-only # 生成 dist/IsLandToken.app
+./script/build_and_run.sh --build-only # 生成 release 配置的 dist/IsLandToken.app
 ./script/build_and_run.sh --verify     # 启动并检查响应
 ./script/build_and_run.sh --demo       # 启动明确标注的演示数据
 ./script/test.sh                       # 有 Xcode 时运行 XCTest，随后运行回归检查

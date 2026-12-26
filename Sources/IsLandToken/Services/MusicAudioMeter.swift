@@ -152,6 +152,9 @@ private final class MusicBufferAnalyzer {
     let count = Int(buffer.mDataByteSize) / MemoryLayout<Float>.stride
     guard count > 0 else { return }
     let values = data.assumingMemoryBound(to: Float.self)
+    // The serial tap queue only needs the filter state between buffers.
+    var bass = self.bass
+    var mid = self.mid
     var power: Float = 0
     var bassPower: Float = 0
     var midrangePower: Float = 0
@@ -167,6 +170,8 @@ private final class MusicBufferAnalyzer {
       midrangePower += midrange * midrange
       treblePower += treble * treble
     }
+    self.bass = bass
+    self.mid = mid
     func intensity(_ power: Float, gain: Double) -> Double {
       min(1, sqrt(Double(power) / Double(count)) * gain)
     }

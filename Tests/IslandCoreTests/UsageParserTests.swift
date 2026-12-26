@@ -1,10 +1,16 @@
 import Foundation
 
+#if SWIFT_PACKAGE || canImport(XCTest)
+  @testable import IslandCore
+#endif
+
 #if canImport(XCTest)
   import XCTest
-  @testable import IslandCore
 #else
-  // Command Line Tools omit XCTest. The same test bodies run through script/test.sh.
+  // Command Line Tools omit XCTest. SwiftPM and the standalone runner share these checks.
+  #if SWIFT_PACKAGE
+    import Testing
+  #endif
   class XCTestCase {}
   func XCTAssertEqual<T: Equatable>(
     _ lhs: T, _ rhs: T, file: StaticString = #file, line: UInt = #line
@@ -32,12 +38,19 @@ import Foundation
       preconditionFailure("Expected an error", file: file, line: line)
     } catch { inspect(error) }
   }
-  @main
+  #if !SWIFT_PACKAGE
+    @main
+  #endif
   struct PortableTestRunner {
+    #if SWIFT_PACKAGE
+      @Test("IslandCore")
+    #endif
     static func main() throws {
       let suite = UsageParserTests()
       let checks: [(String, () throws -> Void)] = [
-        ("fractional percentage", suite.testDirectClaudeNullAndFractionalWindow),
+        ("Copilot Business credits", suite.testCopilotBusinessCredits),
+        ("independent quota styles", suite.testIndependentQuotaStyles),
+        ("CodexBar window order, precision and dates", suite.testCodexBarWindows),
         ("weekly primary", suite.testSingleWeeklyPrimaryKeepsActualDuration),
         ("Claude null window", suite.testDirectClaudeNullAndFractionalWindow),
         ("malformed and error redaction", suite.testMalformedAndProviderFailureDoNotBecomeZero),
@@ -106,6 +119,32 @@ final class UsageParserTests: XCTestCase {
     XCTAssertTrue(restored.providersToFetch.contains(.codex))
     prefs.enabled.removeAll { $0 == .qoder }
     XCTAssertEqual(prefs.popupProviders, [.claude])
+    prefs.enabled = [.qoder, .codex, .claude, .qoder]
+    prefs.setShowsPopupCard(true, for: .codex)
+    XCTAssertEqual(prefs.popupProviders, [.claude, .codex, .qoder])
+  }
+
+  func testCodexBarWindows() throws {
+    let input = Data("""
+      {"provider":"codex","rateWindowLabels":{"primary":"","secondary":"Week"},"usage":{
+        "updatedAt":"2024-01-01T00:00:00Z",
+        "primary":{"windowMinutes":300,"usedPercent":12.375,"resetsAt":"2024-01-01T08:00:00.125+08:00"},
+        "secondary":{"usedPercent":0,"isSyntheticPlaceholder":true},
+        "extraRateWindows":[
+          {"id":"primary","window":{"usedPercent":99}},
+          {"id":"model","window":null},
+          {"id":"model","window":{"usedPercent":3.5,"resetsAt":"invalid"}},
+          {"id":"model","window":{"usedPercent":100}},
+          {"id":"unknown","usageKnown":false,"window":{"usedPercent":0}}
+        ]}}
+      """.utf8)
+    let reading = try UsageParser.codexBar(input, provider: .codex)
+    XCTAssertEqual(reading.windows.map(\.id), ["primary", "secondary", "model", "unknown"])
+    XCTAssertEqual(reading.windows.map(\.title), ["5 小时额度", "Week", "model", "unknown"])
+    XCTAssertEqual(reading.windows.map(\.usedPercent), [12.375, nil, 3.5, nil])
+    XCTAssertEqual(reading.updatedAt, Date(timeIntervalSince1970: 1_704_067_200))
+    XCTAssertEqual(reading.window("primary")?.resetsAt, reading.updatedAt + 0.125)
+    XCTAssertNil(reading.window("model")?.resetsAt)
   }
 
   func testCodexResetCredits() throws {
@@ -167,7 +206,11 @@ final class UsageParserTests: XCTestCase {
     XCTAssertEqual(Provider(rawValue: "clawrouter"), .clawrouter)
     XCTAssertTrue(Provider.allCases.contains(.openai))
     XCTAssertTrue(Provider.allCases.contains(.ibmbob))
-    XCTAssertEqual(Provider.catalog.count, 116)
+    XCTAssertEqual(Provider.catalog.count, 120)
+    XCTAssertEqual(Provider.googleaiultra.name, "Google AI Ultra")
+    XCTAssertEqual(Provider.lumo.name, "Proton Lumo")
+    XCTAssertEqual(Provider.meshy.defaultColorHex, "#B3F12A")
+    XCTAssertEqual(Provider.higgsfield.defaultColorHex, "#C4FF38")
     XCTAssertTrue(Provider.catalog.contains(.morse))
     XCTAssertEqual(Provider.morse.defaultColorHex, "#44566B")
     XCTAssertEqual(Provider.codex.defaultColorHex, "#49A3B0")
@@ -256,6 +299,33 @@ final class UsageParserTests: XCTestCase {
       Preferences.self, from: JSONEncoder().encode(preferences))
     XCTAssertEqual(restored.islandConfiguration(for: .codex).styles, [.ring, .bar, .number])
     XCTAssertEqual(restored.islandConfiguration(for: .claude).styles, [.ring])
+  }
+  func testCopilotBusinessCredits() throws {
+    let data = Data("""
+      {"provider":"copilot","usage":{"details":[{"title":"Credits","rows":[
+        {"id":"copilot-seat-credits","label":"Credits used","value":"1562",
+         "usageValue":1562,"secondaryValue":"1月1日 08:00"}
+      ]}]}}
+      """.utf8)
+    let reading = try UsageParser.codexBar(data, provider: .copilot)
+    let side = SideConfiguration(provider: .copilot, style: .ring)
+    XCTAssertEqual(reading.copilotCredits?.reset, "1月1日 08:00")
+    XCTAssertTrue(reading.windows.isEmpty)
+    XCTAssertEqual(side.headlineText(reading: reading, remaining: true, revealed: true), "1562")
+    XCTAssertEqual(side.headlineText(reading: reading, remaining: false, revealed: false), "1562")
+  }
+  func testIndependentQuotaStyles() throws {
+    var side = SideConfiguration(provider: .codex, style: .bar)
+    side.setStyles([.ring, .number], for: "primary")
+    side.setStyles([.segments], for: "secondary")
+    side.windowIDs = ["secondary"]
+    let data = try JSONEncoder().encode(side)
+    var restored = try JSONDecoder().decode(SideConfiguration.self, from: data)
+    restored.windowIDs = ["primary", "secondary"]
+    XCTAssertEqual(restored.styles(for: "primary"), [.ring, .number])
+    XCTAssertEqual(restored.styles(for: "secondary"), [.segments])
+    XCTAssertEqual(restored.styles(for: "extra"), [.bar])
+    XCTAssertEqual(restored.styles(for: SideConfiguration.codexCreditsID), [.number])
   }
   func testHeadlineStyleSwitching() {
     let reading = UsageReading(
@@ -433,6 +503,14 @@ final class UsageParserTests: XCTestCase {
           id: "antigravity-quota-summary-gemini-weekly", title: "Gemini", usedPercent: 24),
         QuotaWindow(id: "antigravity-quota-summary-3p-weekly", title: "Claude", usedPercent: 90),
       ], source: "test")
+    var popup = anti
+    popup.windows.insert(QuotaWindow(id: "primary", title: "Gemini", usedPercent: 75), at: 0)
+    popup.windows.insert(QuotaWindow(id: "secondary", title: "Claude", usedPercent: 90), at: 1)
+    XCTAssertEqual(popup.popupWindows, popup.windows)
+    popup.windows.removeLast()
+    XCTAssertEqual(popup.popupWindows, popup.windows)
+    popup.windows.removeLast(2)
+    XCTAssertEqual(popup.popupWindows, popup.windows)
     XCTAssertEqual(
       DualPeriodQuota(reading: anti, selectedWindowID: "primary").label(remaining: true), "25/76%")
     XCTAssertEqual(
@@ -516,7 +594,8 @@ final class UsageParserTests: XCTestCase {
     XCTAssertEqual(oldMusicPreferences.musicWaveStyle, .off)
     let legacyStyles: [(String, MusicWaveStyle)] = [
       ("旋律线", .off), ("频谱波形", .off), ("跃动音符", .bars), ("节拍涟漪", .bars),
-      ("条形音频可视化", .bars), ("条形音频", .bars), ("短线音频", .shortLines),
+      ("条形音频可视化", .bars), ("条形音频", .bars), ("倒映条形", .reflectedBars),
+      ("短线音频", .shortLines), ("倒映短线", .reflectedLines),
       ("音符跳动", .bouncingNotes),
     ]
     for (oldStyle, expected) in legacyStyles {

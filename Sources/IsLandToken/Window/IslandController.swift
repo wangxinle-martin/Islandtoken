@@ -37,126 +37,120 @@ final class IslandState: ObservableObject {
   @Published var hovering = false
   @Published var headlineRevealed = false
   @Published var pinned = false
-  /// Screen-local, pixel-aligned edges of the physical camera housing.
-  /// Use the edge, rather than a derived center, as the Island's anchor.
-  @Published var notchLeft: CGFloat = 670
-  @Published var notchRight: CGFloat = 770
-  @Published var topHeight: CGFloat = 30
-  @Published var screenWidth: CGFloat = 1440
-  @Published var screenHeight: CGFloat = 900
+  struct ScreenMetrics: Equatable {
+    let size: CGSize
+    /// Screen-local, pixel-aligned edges of the physical camera housing.
+    let notchLeft: CGFloat
+    let notchRight: CGFloat
+    let topHeight: CGFloat
+    let displayScale: CGFloat
+  }
+
+  @Published var screenMetrics = ScreenMetrics(
+    size: CGSize(width: 1440, height: 900), notchLeft: 670, notchRight: 770, topHeight: 30,
+    displayScale: 1)
   @Published var popupHeight: CGFloat = 360
   @Published var popupWidth: CGFloat = 580  // 弹窗内容宽度基线
   /// Offset from the screen center to the current panel's center. The live
-  /// Island offset is derived from this base plus `horizontalOffset(_:)`, so
+  /// Island offset is derived from this base plus the horizontal offset, so
   /// hover-driven width changes keep their notch-side edge anchored.
   @Published var panelCenterOffsetX: CGFloat = 0
   @Published var musicPlaying = false
   var randomMusicStyle: MusicWaveStyle = .bars
   let musicMeter = MusicAudioMeter()
-  @Published var refreshAnimationActive = false
-  @Published var randomRefreshAnimation: RefreshAnimationStyle = .sparkle
   var displaysRevealedHeadline: Bool { headlineRevealed || expanded || shellExpanded }
   var popupIsOpening: Bool { expanded && !popupInteractionEnabled }
-  var notchWidth: CGFloat { max(0, notchRight - notchLeft) }
-  /// The detail body always lays itself out at this final width. Its viewport
-  /// can then reveal that stable layout from the top without reflowing text or
-  /// cards during an open/close animation.
-  func expandedIslandWidth(_ settings: Preferences) -> CGFloat {
-    UsageMenuCardLayout.expandedPopupWidth(
-      providerCount: settings.popupProviders.count,
-      compactWidth: compactWidth(settings),
+  var screenHeight: CGFloat { screenMetrics.size.height }
+  var notchWidth: CGFloat { max(0, screenMetrics.notchRight - screenMetrics.notchLeft) }
+  private let store: AppStore
+
+  init(store: AppStore) {
+    self.store = store
+  }
+
+  /// A single measurement pass keeps drawing, panel placement and hit testing
+  /// consistent without caching time-sensitive quota labels across updates.
+  struct Layout {
+    let headlines: IslandHeadlineLayout
+    let notchAttachment: IslandNotchAttachment
+    let popupProviders: [Provider]
+    let width: CGFloat
+    let expandedWidth: CGFloat
+    let leftExpansion: CGFloat
+    let rightExpansion: CGFloat
+    let sideDifference: CGFloat
+    let horizontalOffset: CGFloat
+    let contentOffsetX: CGFloat
+  }
+
+  func layout(_ settings: Preferences, expanded: Bool) -> Layout {
+    let screenWidth = screenMetrics.size.width
+    let headlines = headlineLayout(settings, revealed: displaysRevealedHeadline)
+    let compactWidth = notchWidth + headlines.leadingWidth + headlines.trailingWidth
+    let popupProviders = settings.popupProviders
+    let expandedWidth = UsageMenuCardLayout.expandedPopupWidth(
+      providerCount: popupProviders.count, compactWidth: compactWidth,
       screenWidth: screenWidth, baseline: popupWidth)
-  }
-
-  func width(_ settings: Preferences) -> CGFloat {
-    width(settings, expanded: expanded || shellExpanded)
-  }
-  func width(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    expanded ? expandedIslandWidth(settings) : compactWidth(settings)
-  }
-  private func compactWidth(_ settings: Preferences) -> CGFloat {
-    let widths = headlineWidths(settings)
-    return notchWidth + widths.left + widths.right
-  }
-  private func expandedHeaderWidth(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    max(0, width(settings, expanded: expanded) - compactWidth(settings))
-  }
-  func leftHeaderExpansion(_ settings: Preferences) -> CGFloat {
-    leftHeaderExpansion(settings, expanded: expanded || shellExpanded)
-  }
-  func leftHeaderExpansion(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    guard expanded else { return 0 }
-    switch settings.islandHeadlinePlacement {
-    case .left: return expandedHeaderWidth(settings, expanded: expanded)
-    case .both: return expandedHeaderWidth(settings, expanded: expanded) / 2
-    case .right, nil: return 0
+    let width = expanded ? expandedWidth : compactWidth
+    let extra = max(0, width - compactWidth)
+    // Grow toward the selected side first. Overflow goes on the other side
+    // so a wide popup cannot push the headline under the camera housing.
+    let preferredLeft = switch headlines.placement {
+    case .left: extra
+    case .right: CGFloat.zero
+    case .both, nil: extra / 2
     }
-  }
-  func rightHeaderExpansion(_ settings: Preferences) -> CGFloat {
-    rightHeaderExpansion(settings, expanded: expanded || shellExpanded)
-  }
-  func rightHeaderExpansion(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    guard expanded else { return 0 }
-    switch settings.islandHeadlinePlacement {
-    case .right: return expandedHeaderWidth(settings, expanded: expanded)
-    case .both: return expandedHeaderWidth(settings, expanded: expanded) / 2
-    case .left, nil: return 0
-    }
-  }
-  func headlineLayout(_ settings: Preferences) -> IslandHeadlineLayout {
-    headlineLayout(settings, revealed: displaysRevealedHeadline)
-  }
-
-  func headlineLayout(_ settings: Preferences, revealed: Bool) -> IslandHeadlineLayout {
-    IslandHeadlineLayout(
-      store: .shared, settings: settings, revealed: revealed,
-      availableWidth: screenWidth - notchWidth - accessoryWidth(settings) - 48)
-  }
-
-  func headlineWidths(_ settings: Preferences) -> (left: CGFloat, right: CGFloat) {
-    let layout = headlineLayout(settings)
-    let accessories = accessoryWidth(settings)
-    return (
-      layout.leadingWidth + (layout.placement == .left ? accessories : 0),
-      layout.trailingWidth + (layout.placement != .left ? accessories : 0)
-    )
-  }
-
-  private func accessoryWidth(_ settings: Preferences) -> CGFloat {
-    sparkleWidth(settings)
-  }
-
-  func sparkleWidth(_ settings: Preferences) -> CGFloat {
-    guard settings.islandHeadlinePlacement != nil else { return 0 }
-    let style =
-      settings.refreshAnimation == .random ? randomRefreshAnimation : settings.refreshAnimation
-    return style == .sparkle && refreshAnimationActive ? 28 : 0
-  }
-
-  func horizontalOffset(_ settings: Preferences) -> CGFloat {
-    horizontalOffset(settings, expanded: expanded || shellExpanded)
-  }
-
-  func horizontalOffset(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    let actualLeft = headlineWidths(settings).left + leftHeaderExpansion(settings, expanded: expanded)
-    let islandWidth = width(settings, expanded: expanded)
+    let leftExpansion = min(
+      headlines.leading.freeSpace, max(preferredLeft, extra - headlines.trailing.freeSpace))
+    let rightExpansion = extra - leftExpansion
+    let actualLeft = headlines.leadingWidth + leftExpansion
+    let actualRight = headlines.trailingWidth + rightExpansion
     let islandLeft = IslandGeometry.islandLeft(
-      notchLeft: Double(notchLeft), leadingContentWidth: Double(actualLeft),
+      notchLeft: Double(screenMetrics.notchLeft), leadingContentWidth: Double(actualLeft),
       horizontalOffset: settings.horizontalOffset, screenWidth: Double(screenWidth),
-      islandWidth: Double(islandWidth))
-    return CGFloat(islandLeft + Double(islandWidth) / 2 - Double(screenWidth) / 2)
+      islandWidth: Double(width))
+    let offset = CGFloat(islandLeft + Double(width) / 2 - Double(screenWidth) / 2)
+    return Layout(
+      headlines: headlines,
+      notchAttachment: actualLeft > 0 && actualRight > 0 ? .none : IslandNotchAttachment(headlines.placement),
+      popupProviders: popupProviders, width: width, expandedWidth: expandedWidth,
+      leftExpansion: leftExpansion, rightExpansion: rightExpansion,
+      sideDifference: actualRight - actualLeft, horizontalOffset: offset,
+      contentOffsetX: panelCenterOffsetX + offset)
   }
 
-  func contentOffsetX(_ settings: Preferences) -> CGFloat {
-    contentOffsetX(settings, expanded: expanded || shellExpanded)
+  func layout(_ settings: Preferences) -> Layout {
+    layout(settings, expanded: expanded || shellExpanded)
   }
 
-  func contentOffsetX(_ settings: Preferences, expanded: Bool) -> CGFloat {
-    panelCenterOffsetX + horizontalOffset(settings, expanded: expanded)
+  func headlineLayout(
+    _ settings: Preferences, revealed: Bool, preview: (width: CGFloat, displayScale: CGFloat)? = nil
+  ) -> IslandHeadlineLayout {
+    let previewSide = preview.map { max(0, ($0.width - notchWidth) / 2) }
+    let inset = CGFloat(IslandGeometry.screenEdgeInset)
+    return IslandHeadlineLayout(
+      store: store, settings: settings, revealed: revealed,
+      displayScale: preview?.displayScale ?? screenMetrics.displayScale,
+      leadingLimit: previewSide ?? max(0, screenMetrics.notchLeft - inset),
+      trailingLimit: previewSide ?? max(0, screenMetrics.size.width - screenMetrics.notchRight - inset))
   }
+
+  /// Coordinates are relative to the top center of the host panel.
+  func contains(_ point: CGPoint, settings: Preferences) -> Bool {
+    let height = headlineHeight + (popupInputCaptured ? popupHeight : 0)
+    guard point.y >= 0, point.y <= height else { return false }
+    let layout = layout(settings, expanded: shellHitTestExpanded)
+    let local = CGPoint(x: point.x - layout.contentOffsetX + layout.width / 2, y: point.y)
+    let rect = CGRect(x: 0, y: 0, width: layout.width, height: height)
+    return IslandShape(expanded: shellHitTestExpanded, notchAttachment: layout.notchAttachment)
+      .path(in: rect).contains(local)
+  }
+
   // Hover reveals the extra text horizontally; keep the capsule height aligned
   // with the native macOS notch in every compact state.
-  var headlineHeight: CGFloat { topHeight }
+  var headlineHeight: CGFloat { screenMetrics.topHeight }
+  // Reserve transparent space below the shell without extending its hit area.
+  var bottomClearance: CGFloat { max(12, headlineHeight) }
   var height: CGFloat { headlineHeight + (expanded ? popupHeight : 0) }
 
 }
@@ -164,141 +158,111 @@ final class IslandState: ObservableObject {
 /// Measures and places the same enabled headline items in the Island and its preview.
 @MainActor
 struct IslandHeadlineLayout {
-  struct Item {
-    let configuration: SideConfiguration
-    let leadingInset: CGFloat
-    let trailingInset: CGFloat
-    let revealedLeadingInset: CGFloat
-    let revealedTrailingInset: CGFloat
-    var width: CGFloat
+  struct Side {
+    let configurations: ArraySlice<SideConfiguration>
+    let inset: CGFloat
+    let width: CGFloat
+    let freeSpace: CGFloat
   }
 
   static let spacing: CGFloat = 12
   let placement: IslandSideVisibility?
-  private let items: [Item]
+  let accessoryWidth: CGFloat
+  let leading: Side
+  let trailing: Side
+  var leadingWidth: CGFloat { leading.width + (placement == .left ? accessoryWidth : 0) }
+  var trailingWidth: CGFloat { trailing.width + (placement == .left ? 0 : accessoryWidth) }
 
-  private let leadingCount: Int
-  var leading: ArraySlice<Item> { items.prefix(leadingCount) }
-  var trailing: ArraySlice<Item> { items.dropFirst(leadingCount) }
-
-  var leadingWidth: CGFloat { width(of: leading) }
-  var trailingWidth: CGFloat { width(of: trailing) }
-
-  init(store: AppStore, settings: Preferences, revealed: Bool, availableWidth: CGFloat? = nil) {
-    leadingCount = settings.islandLeftProviders.count
-    placement = settings.islandHeadlinePlacement
-    guard let placement else {
-      items = []
-      return
-    }
+  init(
+    store: AppStore, settings: Preferences, revealed: Bool, displayScale: CGFloat,
+    leadingLimit: CGFloat, trailingLimit: CGFloat
+  ) {
+    let placement = settings.islandHeadlinePlacement
+    self.placement = placement
+    let showsSparkle = placement != nil && store.refreshAnimationActive && store.effectiveRefreshAnimation == .sparkle
+    let accessory = showsSparkle ? min(28, placement == .left ? leadingLimit : trailingLimit) : 0
+    self.accessoryWidth = accessory
+    let leadingCount = settings.islandLeftProviders.count
     let sides = settings.visibleIslandSides
-    let insets = IslandHeadlineInsets.resolve(for: placement, isMinimum: !revealed)
-    let revealedSafety = revealed ? CGFloat(IslandHeadlineInsets.revealedLeadingContentSafety) : 0
-    var measured = sides.enumerated().map { index, side in
-      let atLeadingEdge = index == 0 && placement != .right
-      let atTrailingEdge = index == sides.count - 1 && placement != .left
-      let leadingInset = atLeadingEdge ? CGFloat(insets.leading) : 0
-      let trailingInset = atTrailingEdge ? CGFloat(insets.trailing) : 0
-      let revealedLeadingInset = atLeadingEdge ? revealedSafety : 0
-      let revealedTrailingInset = atTrailingEdge ? revealedSafety : 0
-      let reading = store.readings[side.provider]
-      let width = Self.measuredSideWidth(
-        side, reading: reading, remaining: settings.remaining, revealed: revealed,
-        horizontalPadding: leadingInset + trailingInset + revealedLeadingInset + revealedTrailingInset,
-        showsStatusDot: revealed && !store.demoMode
-          && (reading?.stale(refreshMinutes: store.effectiveRefreshMinutes) ?? true))
-      return Item(
-        configuration: side, leadingInset: leadingInset, trailingInset: trailingInset,
-        revealedLeadingInset: revealedLeadingInset, revealedTrailingInset: revealedTrailingInset,
-        width: width)
-    }
-    if let availableWidth {
-      if measured.count == 2 {
-        let spacing = placement == .both ? 0 : Self.spacing
-        let widths = Self.constrainedWidths(
-          left: measured[0].width, right: measured[1].width,
-          available: max(96, availableWidth - spacing))
-        measured[0].width = widths.left
-        measured[1].width = widths.right
-      } else {
-        let gaps = max(0, leadingCount - 1) + max(0, measured.count - leadingCount - 1)
-        let budget = max(1, availableWidth - CGFloat(gaps) * Self.spacing)
-        let total = measured.reduce(0) { $0 + $1.width }
-        if total > budget {
-          for index in measured.indices { measured[index].width *= budget / total }
-        }
+    let insets = placement.map { IslandHeadlineInsets.resolve(for: $0, isMinimum: !revealed) } ?? .zero
+    let checksStaleness = revealed && !store.demoMode
+    lazy var refreshMinutes = store.effectiveRefreshMinutes
+
+    func measure(_ group: ArraySlice<SideConfiguration>, limit: CGFloat, compactInset: Double) -> Side {
+      let padding = revealed && !group.isEmpty ? IslandHeadlineInsets.revealedLeadingContentSafety : compactInset
+      let inset = min(limit, CGFloat(padding))
+      var naturalWidth = inset + CGFloat(max(0, group.count - 1)) * Self.spacing
+      for side in group {
+        let reading = store.readings[side.provider]
+        naturalWidth += Self.measuredSideWidth(
+          side, reading: reading, remaining: settings.remaining, revealed: revealed,
+          displayScale: displayScale,
+          showsStatusDot: checksStaleness && (reading?.stale(refreshMinutes: refreshMinutes) ?? true))
       }
+      let width = min(limit, naturalWidth)
+      return Side(configurations: group, inset: inset, width: width, freeSpace: limit - width)
     }
-    items = measured
+
+    leading = measure(
+      sides.prefix(leadingCount), limit: leadingLimit - (placement == .left ? accessory : 0),
+      compactInset: insets.leading)
+    trailing = measure(
+      sides.dropFirst(leadingCount), limit: trailingLimit - (placement == .left ? 0 : accessory),
+      compactInset: insets.trailing)
   }
 
-  private func width(of group: ArraySlice<Item>) -> CGFloat {
-    group.reduce(0) { $0 + $1.width } + CGFloat(max(0, group.count - 1)) * Self.spacing
-  }
+  // Measure provider names and quota labels with the same rounded font used by SwiftUI.
+  private static let labelFont: NSFont = {
+    let size = IslandHeadlineMetrics.fontSize
+    let fallbackFont = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+    let roundedDescriptor = fallbackFont.fontDescriptor.withDesign(.rounded)
+    return roundedDescriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? fallbackFont
+  }()
+  private static let separatorWidth = ("|" as NSString).size(
+    withAttributes: [.font: NSFont.systemFont(ofSize: IslandHeadlineMetrics.fontSize, weight: .semibold)]).width
+  private static let digitWidth = ("0" as NSString).size(withAttributes: [.font: labelFont]).width
 
   private static func measuredSideWidth(
     _ side: SideConfiguration, reading: UsageReading?, remaining: Bool, revealed: Bool,
-    horizontalPadding: CGFloat = 0, showsStatusDot: Bool = false
+    displayScale: CGFloat, showsStatusDot: Bool
   ) -> CGFloat {
+    func pixelWidth(_ width: CGFloat) -> CGFloat {
+      ceil(width * displayScale) / displayScale
+    }
+    func textWidth(_ text: String) -> CGFloat {
+      pixelWidth((text as NSString).size(withAttributes: [.font: labelFont]).width)
+    }
+
     let windowIDs = side.displayWindowIDs(reading: reading)
-    // Match DigitFlipText's rounded system design. The default monospaced
-    // AppKit font is narrower and used to underestimate every number group.
-    let fallbackFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-    let roundedDescriptor = fallbackFont.fontDescriptor.withDesign(.rounded)
-    let font = roundedDescriptor.flatMap { NSFont(descriptor: $0, size: 12) } ?? fallbackFont
-    let separatorFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    let separatorWidth = ("|" as NSString).size(withAttributes: [.font: separatorFont]).width
-    var content = CGFloat(max(0, windowIDs.count - 1)) * (separatorWidth + 8)
+    let itemSpacing = IslandHeadlineMetrics.itemSpacing
+    let digit = pixelWidth(digitWidth)
+    var content = CGFloat(max(0, windowIDs.count - 1)) * (pixelWidth(separatorWidth) + 2 * itemSpacing)
     for id in windowIDs {
+      let balance = side.creditLabel(for: id, reading: reading)
       let percent = reading?.window(id)?.percent(remaining: remaining)
-      let styles = side.displayStyles(revealed: revealed, hasQuota: percent != nil)
-      content += CGFloat(styles.count - 1) * 4
+      let styles = side.displayStyles(for: id, revealed: revealed, hasQuota: percent != nil || balance != nil)
+      content += CGFloat(styles.count - 1) * itemSpacing
       for style in styles {
         switch style {
         case .number:
-          let label = percent.map { String(format: "%.0f", $0) + (revealed ? "%" : "") } ?? "—"
-          content += (label as NSString).size(withAttributes: [.font: font]).width
-        case .ring: content += 20
-        case .bar: content += 28
-        case .segments: content += 36
-        case .sparkline: content += 30
+          let label = balance ?? percent.map { String(format: "%.0f", $0) + (revealed ? "%" : "") } ?? "—"
+          // DigitFlipText lays out each glyph separately, rounding each to a backing pixel.
+          for character in label {
+            content += character.wholeNumberValue == nil ? textWidth(String(character)) : digit
+          }
+        case .ring: content += IslandHeadlineMetrics.height
+        case .bar: content += IslandHeadlineMetrics.barWidth
+        case .segments: content += IslandHeadlineMetrics.segmentsWidth
+        case .sparkline: content += IslandHeadlineMetrics.trendWidth
         }
       }
     }
     if revealed {
-      if side.showIcon { content += 17 }
-      if side.showName {
-        let name = side.provider == .antigravity ? "Anti" : side.provider.name
-        content +=
-          (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9)]).width + 4
-      }
-      if showsStatusDot { content += 7 }
+      if side.showIcon { content += IslandHeadlineMetrics.height + itemSpacing }
+      if side.showName { content += textWidth(side.provider.islandName) + itemSpacing }
+      if showsStatusDot { content += IslandHeadlineMetrics.statusDotSize + itemSpacing }
     }
-    return ceil(content) + horizontalPadding
-  }
-
-  private static func constrainedWidths(
-    left: CGFloat, right: CGFloat, available: CGFloat
-  ) -> (left: CGFloat, right: CGFloat) {
-    guard left + right > available else { return (left, right) }
-    let leftBase = min(left, 96)
-    let rightBase = min(right, 96)
-    let baseTotal = leftBase + rightBase
-    guard baseTotal < available else {
-      return (
-        available * leftBase / baseTotal,
-        available * rightBase / baseTotal
-      )
-    }
-    let flexible = available - baseTotal
-    let leftNeed = max(0, left - leftBase)
-    let rightNeed = max(0, right - rightBase)
-    let totalNeed = leftNeed + rightNeed
-    guard totalNeed > 0 else { return (available / 2, available / 2) }
-    return (
-      leftBase + flexible * leftNeed / totalNeed,
-      rightBase + flexible * rightNeed / totalNeed
-    )
+    return ceil(content)
   }
 }
 
@@ -332,7 +296,7 @@ final class IslandPanel: NSPanel {
 /// AppKit is limited to non-activating panel placement, display changes and shape-aware mouse passthrough.
 @MainActor
 final class IslandController {
-  let state = IslandState()
+  let state: IslandState
   let panel: IslandPanel
   private let store: AppStore
   private var subscriptions: Set<AnyCancellable> = []
@@ -347,6 +311,8 @@ final class IslandController {
   private var popupFrameHoldTask: Task<Void, Never>?
   private var popupFrameHoldHeight: CGFloat?
   private var popupFrameHoldGeneration = 0
+  private var boundedWidthTarget: CGFloat?
+  private var widthHoldTask: Task<Void, Never>?
   private var popupRevealTask: Task<Void, Never>?
   private var popupRevealGeneration = 0
   private var shellCollapseTask: Task<Void, Never>?
@@ -431,6 +397,7 @@ final class IslandController {
 
   init(store: AppStore) {
     self.store = store
+    state = IslandState(store: store)
     wasIslandVisible = store.preferences.isIslandVisible
     panel = IslandPanel(
       contentRect: NSRect(x: 0, y: 0, width: 580, height: 370),
@@ -451,6 +418,9 @@ final class IslandController {
     panel.becomesKeyOnlyIfNeeded = false
     let host = IslandHost(
       rootView: IslandView(store: store, state: state), state: state, store: store)
+    // The controller owns the panel frame. An animating SwiftUI minimum size
+    // must not resize the window from its left edge and shift the notch.
+    host.sizingOptions = []
     panel.contentView = host
     panel.commandR = { [weak self] in self?.refreshFromIsland() }
     panel.commandQ = { NSApp.terminate(nil) }
@@ -528,15 +498,15 @@ final class IslandController {
         self.pendingPopupHeightReposition = true
       }
     }.store(in: &subscriptions)
-    store.$randomRefreshAnimation.receive(on: RunLoop.main)
-      .sink { [weak self] style in self?.state.randomRefreshAnimation = style }
-      .store(in: &subscriptions)
-    Publishers.CombineLatest3(
-      store.$refreshing, store.$refreshingCost, store.$animationPreviewActive
-    ).map { $0 || $1 || $2 }
-      .removeDuplicates()
-      .receive(on: RunLoop.main)
-      .sink { [weak self] active in self?.state.refreshAnimationActive = active }
+    // New values may change the digit count or add a quota. The sparkle also
+    // occupies space. Resize the bounded host once after a batch of updates.
+    let refreshChanges = Publishers.CombineLatest4(
+      store.$refreshing, store.$refreshingCost, store.$animationPreviewActive, store.$randomRefreshAnimation)
+    store.$readings.map { _ in () }
+      .merge(with: refreshChanges.map { _ in () })
+      .filter { [weak self] in self?.dashboardPresentationActive == true }
+      .debounce(for: .milliseconds(16), scheduler: RunLoop.main)
+      .sink { [weak self] in self?.reposition() }
       .store(in: &subscriptions)
     observers.append(
       NotificationCenter.default.addObserver(
@@ -596,22 +566,22 @@ final class IslandController {
           self.consumedHeadlinePress = false
           return nil
         }
-        if event.type == .leftMouseDown, let self, event.window === self.panel {
-          let point = self.panel.convertPoint(toScreen: event.locationInWindow)
-          let expanded = self.state.shellHitTestExpanded
-          let width = self.state.width(self.store.preferences, expanded: expanded)
-          let offset = self.state.contentOffsetX(self.store.preferences, expanded: expanded)
-          let x = point.x - self.panel.frame.midX - offset + width / 2
-          let y = self.panel.frame.maxY - point.y
-          if x >= 0, x <= width, y >= 0, y <= self.state.headlineHeight {
-            self.consumedHeadlinePress = true
-            self.handleHeadlineClick(count: event.clickCount)
-            return nil
-          }
-        }
         // Route native popup controls before activation or hover updates can alter their layout.
-        if let self, event.window === self.panel {
+        if let self, event.window === self.panel,
+          event.type == .leftMouseDown || event.type == .leftMouseUp
+        {
           let point = self.panel.convertPoint(toScreen: event.locationInWindow)
+          let y = self.panel.frame.maxY - point.y
+          if event.type == .leftMouseDown, y >= 0, y <= self.state.headlineHeight {
+            let layout = self.state.layout(
+              self.store.preferences, expanded: self.state.shellHitTestExpanded)
+            let x = point.x - self.panel.frame.midX - layout.contentOffsetX + layout.width / 2
+            if x >= 0, x <= layout.width {
+              self.consumedHeadlinePress = true
+              self.handleHeadlineClick(count: event.clickCount)
+              return nil
+            }
+          }
           let hit = (self.panel.contentView as? IslandHost)?.popupButton(atScreenPoint: point)
           // AppKit needs the actual Settings press to activate the application
           // before its action transfers focus from the panel to the dashboard.
@@ -655,7 +625,7 @@ final class IslandController {
           event.window === self.panel, self.panel.canBecomeKey
         {
           // Preserve Island keyboard shortcuts when Settings is closed.
-          NSApp.activate(ignoringOtherApps: true)
+          NSApp.activate()
           self.panel.makeKeyAndOrderFront(nil)
         }
         return event
@@ -683,6 +653,7 @@ final class IslandController {
   deinit {
     collapseTask?.cancel()
     popupFrameHoldTask?.cancel()
+    widthHoldTask?.cancel()
     popupRevealTask?.cancel()
     shellCollapseTask?.cancel()
     popupInteractionTask?.cancel()
@@ -713,18 +684,43 @@ final class IslandController {
       let screen = panel.screen
     else { return nil }
     let popupHeight = state.popupRevealed ? state.popupHeight : 0
-    return (screen, screen.frame.midX + state.horizontalOffset(store.preferences),
+    return (screen, screen.frame.midX + state.layout(store.preferences).horizontalOffset,
             panel.frame.maxY - state.headlineHeight - popupHeight)
   }
 
+  /// Grow immediately, but keep the previous drawing area until the shell
+  /// finishes shrinking. A second change during the animation replaces the target.
+  private func boundedPanelWidth(_ target: CGFloat, on screen: NSScreen) -> CGFloat {
+    if boundedWidthTarget != target {
+      widthHoldTask?.cancel()
+      widthHoldTask = nil
+      if boundedWidthTarget != nil, panel.screen == screen, panel.frame.width > target,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      {
+        widthHoldTask = Task { @MainActor [weak self] in
+          do { try await Task.sleep(for: IslandState.popupFrameHoldDelay) } catch { return }
+          guard let self, !Task.isCancelled else { return }
+          self.widthHoldTask = nil
+          self.reposition()
+        }
+      }
+      boundedWidthTarget = target
+    }
+    guard widthHoldTask != nil else { return target }
+    return min(screen.frame.width, max(panel.frame.width, target))
+  }
+
   func reposition() {
+    let screens = NSScreen.screens
     let screen =
-      NSScreen.screens.first { String($0.displayID) == store.preferences.screenID }
-      ?? NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+      screens.first { String($0.displayID) == store.preferences.screenID }
+      ?? screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
     guard let screen else { return }
     let safe = screen.safeAreaInsets.top
-    state.screenWidth = screen.frame.width
-    state.screenHeight = screen.frame.height
+    let screenFrame = screen.frame
+    let scale = max(screen.backingScaleFactor, 1)
+    let notchLeft: CGFloat
+    let notchRight: CGFloat
     // Use the actual gap between menu-bar regions, including its center,
     // rather than assuming the hardware notch is exactly screen-centered.
     if safe > 0,
@@ -736,24 +732,25 @@ final class IslandController {
       // ultimately rasterized in backing pixels. Snap both measured edges to
       // that grid before deriving the width and center, so a fractional screen
       // coordinate cannot leave the overlay one physical pixel off the notch.
-      let scale = max(screen.backingScaleFactor, 1)
       func pixelAligned(_ value: CGFloat) -> CGFloat {
         (value * scale).rounded() / scale
       }
-      let notchLeft = pixelAligned(left.maxX)
-      let notchRight = pixelAligned(right.minX)
-      state.notchLeft = notchLeft - screen.frame.minX
-      state.notchRight = notchRight - screen.frame.minX
+      notchLeft = pixelAligned(left.maxX) - screenFrame.minX
+      notchRight = pixelAligned(right.minX) - screenFrame.minX
     } else {
       let fallbackWidth: CGFloat = safe > 0 ? 200 : 50
-      state.notchLeft = (screen.frame.width - fallbackWidth) / 2
-      state.notchRight = state.notchLeft + fallbackWidth
+      notchLeft = (screenFrame.width - fallbackWidth) / 2
+      notchRight = notchLeft + fallbackWidth
     }
-    state.topHeight = max(
+    let topHeight = max(
       26,
       IslandGeometry.menuHeight(
-        safeTop: safe, visibleDelta: screen.frame.maxY - screen.visibleFrame.maxY,
+        safeTop: safe, visibleDelta: screenFrame.maxY - screen.visibleFrame.maxY,
         statusBar: NSStatusBar.system.thickness))
+    let metrics = IslandState.ScreenMetrics(
+      size: screenFrame.size, notchLeft: notchLeft, notchRight: notchRight, topHeight: topHeight,
+      displayScale: scale)
+    if state.screenMetrics != metrics { state.screenMetrics = metrics }
     // The presentation flag tracks the pending open and the latest published
     // state. During @Published delivery the store still holds its previous value.
     let fullScreenPanel = !dashboardPresentationActive
@@ -761,20 +758,29 @@ final class IslandController {
     // centered panel. A full-screen transparent panel must either consume the
     // sidebar's first click or ignore all mouse movement. This bounded panel
     // can receive hover directly while leaving the sidebar untouched.
-    let widths = state.headlineWidths(store.preferences)
-    let actualLeft = widths.left + state.leftHeaderExpansion(store.preferences)
-    let actualRight = widths.right + state.rightHeaderExpansion(store.preferences)
-    // The bounded panel stays anchored at the physical notch while side-only
-    // Islands grow. Its extra width makes room for the content's animated
-    // side compensation, so the attaching notch edge never drifts mid-hover.
-    let width = fullScreenPanel
-      ? screen.frame.width
-      : min(
-        screen.frame.width,
-        max(760, state.width(store.preferences) + abs(actualRight - actualLeft) + 40))
+    let width: CGFloat
+    let x: CGFloat
+    if fullScreenPanel {
+      widthHoldTask?.cancel()
+      widthHoldTask = nil
+      boundedWidthTarget = nil
+      width = screenFrame.width
+      x = screenFrame.minX
+    } else {
+      // The bounded panel stays anchored at the physical notch while side-only
+      // Islands grow. Its extra width makes room for the content's animated
+      // side compensation, so the attaching notch edge never drifts mid-hover.
+      let layout = state.layout(store.preferences)
+      let target = min(screenFrame.width, max(760, layout.width + abs(layout.sideDifference) + 40))
+      width = boundedPanelWidth(target, on: screen)
+      let islandCenterX = screenFrame.midX + layout.horizontalOffset
+      let hostCenterX = islandCenterX - layout.sideDifference / 2
+      let proposedX = hostCenterX - width / 2
+      x = min(max(proposedX, screenFrame.minX), screenFrame.maxX - width)
+    }
     let targetHeight = fullScreenPanel
-      ? screen.frame.height
-      : min(screen.frame.height, max(state.headlineHeight, state.height + 12))
+      ? screenFrame.height
+      : min(screenFrame.height, max(state.headlineHeight, state.height + state.bottomClearance))
     let height: CGFloat
     if !fullScreenPanel, !state.expanded, let popupFrameHoldHeight {
       height = max(targetHeight, popupFrameHoldHeight)
@@ -782,17 +788,8 @@ final class IslandController {
       height = targetHeight
     }
     let y = fullScreenPanel
-      ? screen.frame.minY - store.preferences.verticalOffset
-      : screen.frame.maxY - store.preferences.verticalOffset - height
-    let islandCenterX = screen.frame.midX + state.horizontalOffset(store.preferences)
-    let hostCenterX = islandCenterX - (actualRight - actualLeft) / 2
-    let proposedX = hostCenterX - width / 2
-    let x: CGFloat
-    if fullScreenPanel {
-      x = screen.frame.minX
-    } else {
-      x = min(max(proposedX, screen.frame.minX), screen.frame.maxX - width)
-    }
+      ? screenFrame.minY - store.preferences.verticalOffset
+      : screenFrame.maxY - store.preferences.verticalOffset - height
     let frame = NSRect(x: x, y: y, width: width, height: height)
     // With Settings open the hosting panel is deliberately bounded so it
     // never consumes a sidebar click. Keep it anchored at the notch instead
@@ -801,7 +798,8 @@ final class IslandController {
     // If it reaches a screen edge, retain the remaining offset inside the host
     // so rendering and hit testing stay in sync.
     panel.setFrame(frame, display: true)
-    state.panelCenterOffsetX = screen.frame.midX - panel.frame.midX
+    let centerOffset = screenFrame.midX - panel.frame.midX
+    if state.panelCenterOffsetX != centerOffset { state.panelCenterOffsetX = centerOffset }
     if store.preferences.isIslandVisible && !locked {
       // Keep the headline visible above Settings, including after preference
       // changes reposition the panel. Hit testing passes through outside it.
@@ -1049,7 +1047,7 @@ final class IslandController {
     guard dashboardPresentationActive,
       animatesPopup,
       popupFrameHoldTask == nil,
-      panel.frame.height > state.headlineHeight + 12
+      panel.frame.height > state.headlineHeight + state.bottomClearance
     else { return }
     popupFrameHoldGeneration &+= 1
     let generation = popupFrameHoldGeneration
@@ -1111,23 +1109,9 @@ final class IslandController {
     // full-screen or bounded above Settings, so use the panel-local offset
     // established by `reposition()` for the same geometry SwiftUI renders.
     let location = NSEvent.mouseLocation
-    let capturesPopupInput = state.popupInputCaptured
-    let interactivePopup = state.popupRevealed && state.popupInteractionEnabled
-    let shellExpandedForHitTest = state.shellHitTestExpanded
-    let width = state.width(store.preferences, expanded: shellExpandedForHitTest)
-    let contentOffsetX = state.contentOffsetX(
-      store.preferences, expanded: shellExpandedForHitTest)
-    let local = CGPoint(
-      x: location.x - panel.frame.midX - contentOffsetX + width / 2,
-      y: panel.frame.maxY - location.y)
-    let height = state.headlineHeight + (capturesPopupInput ? state.popupHeight : 0)
-    let rect = CGRect(x: 0, y: 0, width: width, height: height)
-    let buttonHit = interactivePopup
-      && (panel.contentView as? IslandHost)?.popupButton(atScreenPoint: location) != nil
-    let inside = buttonHit || IslandShape(
-      expanded: shellExpandedForHitTest,
-      notchAttachment: IslandNotchAttachment(store.preferences.islandHeadlinePlacement)
-    ).path(in: rect).contains(local)
+    let point = CGPoint(x: location.x - panel.frame.midX, y: panel.frame.maxY - location.y)
+    let buttonHit = (panel.contentView as? IslandHost)?.popupButton(atScreenPoint: location) != nil
+    let inside = buttonHit || state.contains(point, settings: store.preferences)
     panel.ignoresMouseEvents = !inside
     guard inside != state.hovering else {
       if !inside, !state.pinned, collapseTask == nil,
@@ -1193,23 +1177,15 @@ private final class IslandHost: NSHostingView<IslandView> {
     let pointInHost = convert(point, from: superview)
     let capturesPopupInput = state.popupInputCaptured
     let interactivePopup = state.popupRevealed && state.popupInteractionEnabled
-    let shellExpandedForHitTest = state.shellHitTestExpanded
     if interactivePopup,
       let button = popupButton(in: self, windowPoint: convert(pointInHost, to: nil))
     {
       return button
     }
-    let width = state.width(store.preferences, expanded: shellExpandedForHitTest)
-    let height = state.headlineHeight + (capturesPopupInput ? state.popupHeight : 0)
-    let rect = CGRect(x: 0, y: 0, width: width, height: height)
     let local = CGPoint(
-      x: pointInHost.x - bounds.midX
-        - state.contentOffsetX(store.preferences, expanded: shellExpandedForHitTest) + width / 2,
+      x: pointInHost.x - bounds.midX,
       y: isFlipped ? pointInHost.y - bounds.minY : bounds.maxY - pointInHost.y)
-    guard IslandShape(
-      expanded: shellExpandedForHitTest,
-      notchAttachment: IslandNotchAttachment(store.preferences.islandHeadlinePlacement)
-    ).path(in: rect).contains(local) else { return nil }
+    guard state.contains(local, settings: store.preferences) else { return nil }
     // During the reveal the visible body should keep hover ownership, but its
     // native buttons must not receive the click that opened the detail panel.
     if capturesPopupInput, !interactivePopup, local.y > state.headlineHeight {

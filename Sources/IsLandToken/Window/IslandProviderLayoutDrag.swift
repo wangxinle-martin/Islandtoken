@@ -42,6 +42,11 @@ struct IslandProviderLayoutRegion: NSViewRepresentable {
       self.window === window && !isHiddenOrHasHiddenAncestor
         && visibleBounds.contains(convert(point, from: nil))
     }
+
+    func isSource(at point: NSPoint, in window: NSWindow) -> Bool {
+      guard case .source = role else { return false }
+      return contains(point, in: window)
+    }
   }
 }
 
@@ -74,17 +79,15 @@ final class IslandProviderLayoutDrag {
     switch event.type {
     case .leftMouseDown:
       cancel()
-      let visibleRegions = regions.allObjects.filter {
-        $0.window === window && !$0.isHiddenOrHasHiddenAncestor && !$0.visibleBounds.isEmpty
-      }
-      guard visibleRegions.contains(where: {
-        if case .destination = $0.role { return true }
-        return false
+      let candidates = regions.allObjects
+      guard candidates.contains(where: {
+        guard case .destination = $0.role else { return false }
+        return $0.window === window && !$0.isHiddenOrHasHiddenAncestor && !$0.visibleBounds.isEmpty
       }) else { return false }
       // The remove button's region nests inside its chip's region; the
       // smallest containing source must win so a click on X removes instead
       // of selecting the chip.
-      if let region = sourceRegion(at: point, in: window),
+      if let region = sourceRegion(at: point, in: window, among: candidates),
         case .source(let provider, let click, let showSourcePreview, let previewColor) = region.role
       {
         press = Press(provider: provider, start: point, click: click,
@@ -95,7 +98,7 @@ final class IslandProviderLayoutDrag {
 
     case .mouseMoved:
       guard press == nil else { return false }
-      let inside = sourceRegion(at: point, in: window) != nil
+      let inside = regions.allObjects.contains { $0.isSource(at: point, in: window) }
       if inside != hoverCursorActive {
         hoverCursorActive = inside
         (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
@@ -171,17 +174,14 @@ final class IslandProviderLayoutDrag {
   }
 
   private func sourceRegion(
-    at point: NSPoint, in window: NSWindow
+    at point: NSPoint, in window: NSWindow, among candidates: [IslandProviderLayoutRegion.RegionView]
   ) -> IslandProviderLayoutRegion.RegionView? {
-    regions.allObjects
-      .filter {
-        guard $0.contains(point, in: window) else { return false }
-        if case .source = $0.role { return true }
-        return false
-      }
+    candidates.lazy
+      .filter { $0.isSource(at: point, in: window) }
       .min {
-        $0.visibleBounds.width * $0.visibleBounds.height
-          < $1.visibleBounds.width * $1.visibleBounds.height
+        let first = $0.visibleBounds
+        let second = $1.visibleBounds
+        return first.width * first.height < second.width * second.height
       }
   }
 

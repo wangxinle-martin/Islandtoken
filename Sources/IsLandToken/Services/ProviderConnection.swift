@@ -57,6 +57,18 @@ enum ProviderConnection {
     case cookie
   }
 
+  static func browserProviders(cli: String) async throws -> Set<String> {
+    let data = try await ProcessRunner.run(cli, arguments: ["config", "providers", "--json"], timeout: 10)
+    return Set(try JSONDecoder().decode([Entry].self, from: data).compactMap {
+      $0.authentication?.supportsConfigCookieHeader == true ? $0.provider : nil
+    })
+  }
+
+  static func cookieMode(for provider: Provider) throws -> String {
+    guard let data = try readConfig(configURL()) else { return "auto" }
+    return try configuration(for: provider, data: data).cookieSource ?? "auto"
+  }
+
   static func capabilities(for provider: Provider, cli: String) async throws -> Capabilities? {
     let data = try await ProcessRunner.run(cli, arguments: ["config", "providers", "--json"], timeout: 10)
     return try JSONDecoder().decode([Entry].self, from: data)
@@ -66,12 +78,6 @@ enum ProviderConnection {
   static func configuration(for provider: Provider, cli: String) async throws -> Configuration {
     let data = try await ProcessRunner.run(cli, arguments: ["config", "dump", "--json"], timeout: 10)
     return try configuration(for: provider, data: data)
-  }
-
-  static func configuredSource(for provider: Provider) throws -> String? {
-    let url = configURL()
-    guard let data = try readConfig(url) else { return nil }
-    return try configuration(for: provider, data: data).source
   }
 
   private static func configuration(for provider: Provider, data: Data) throws -> Configuration {

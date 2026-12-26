@@ -16,15 +16,14 @@ CURRENT_RELEASE_NOTES = {
 }
 
 
-def function_dictionary(source: str, function: str) -> str:
-    function_start = source.index(f"func {function}(")
-    dictionary_start = source.index("translated =", function_start)
-    dictionary_end = source.index("][key] ?? key", dictionary_start)
-    return source[dictionary_start:dictionary_end]
-
-
-def quoted_keys(source: str) -> set[str]:
-    return set(re.findall(r'"((?:\\.|[^"\\])*)"\s*:', source))
+def translation_keys(source: str, table: str) -> set[str]:
+    match = re.search(
+        rf"\bstatic let {table}:\s*\[String:\s*String\]\s*=\s*\[(.*?)^\s*\]",
+        source, re.MULTILINE | re.DOTALL,
+    )
+    if not match:
+        raise ValueError(f"Missing translation table: {table}")
+    return set(re.findall(r'"((?:\\.|[^"\\])*)"\s*:', match.group(1)))
 
 
 def static_calls(source: str, function: str) -> set[str]:
@@ -38,8 +37,8 @@ def contains_han(value: str) -> bool:
 compatibility = COMPATIBILITY.read_text(encoding="utf-8")
 all_source = "\n".join(path.read_text(encoding="utf-8") for path in SOURCES.rglob("*.swift"))
 
-t_keys = quoted_keys(function_dictionary(compatibility, "T"))
-l_keys = quoted_keys(function_dictionary(compatibility, "L"))
+t_keys = translation_keys(compatibility, "english")
+l_keys = translation_keys(compatibility, "popupChinese")
 t_calls = static_calls(all_source, "T")
 l_calls = static_calls(all_source, "L")
 

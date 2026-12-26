@@ -6,33 +6,44 @@ struct CodexBarPopupView: View {
   @ObservedObject var store: AppStore
   @ObservedObject var state: IslandState
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
-  private var providers: [Provider] { store.preferences.popupProviders }
+  let providers: [Provider]
+  let contentWidth: CGFloat
+
   private var maximumMiddleHeight: CGFloat {
     max(
       120,
       state.screenHeight - state.headlineHeight - UsageMenuCardLayout.actionAreaReservedHeight)
   }
-  /// Keep the detail body at its expanded width even while its parent viewport
-  /// is clipped. This prevents cards and text from being re-laid out from a
-  /// compact Island width during the reveal animation.
-  private var contentWidth: CGFloat { state.expandedIslandWidth(store.preferences) }
 
-  private var cardsWidth: CGFloat {
-    max(contentWidth, UsageMenuCardLayout.columnWidth * CGFloat(providers.count))
+  private struct Column: Identifiable {
+    let provider: Provider
+    let reading: UsageReading?
+    let windows: [QuotaWindow]
+    let progressColor: Color
+    let resetCredits: CodexResetCreditsPresentation?
+    let samples: [Sample]
+
+    var id: String { provider.id }
+    var hasNoQuotaOrBalance: Bool {
+      reading?.windows.isEmpty != false && reading?.prepaidBalance == nil
+        && reading?.credits == nil && reading?.copilotCredits == nil
+    }
   }
 
   var body: some View {
+    let refreshing = store.refreshing || store.refreshingCost
     VStack(spacing: 0) {
       ScrollView(.vertical) {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
           if !providers.isEmpty {
+            let content = cards(now: timeline.date)
             if providers.count > 2 {
               ScrollView(.horizontal) {
-                cards(now: timeline.date)
+                content
               }
               .scrollBounceBehavior(.basedOnSize)
             } else {
-              cards(now: timeline.date)
+              content
             }
           }
         }
@@ -57,9 +68,7 @@ struct CodexBarPopupView: View {
         }
         PopupAction(
           title: T("刷新"), symbol: "arrow.clockwise",
-          enabled: !store.refreshing && !store.refreshingCost && !store.demoMode,
-          active: store.refreshing || store.refreshingCost,
-          rotating: store.refreshing || store.refreshingCost
+          enabled: !refreshing && !store.demoMode, active: refreshing, rotating: refreshing
         ) {
           Task {
             await store.refresh()
@@ -76,10 +85,7 @@ struct CodexBarPopupView: View {
       // the lower-corner clearance, so they never appear to jump upward.
       .frame(height: UsageMenuCardLayout.actionAreaReservedHeight)
     }
-    // The island clips its expanded body to `state.width`. Keep the popup
-    // root on that exact width as well: letting this VStack use its intrinsic
-    // horizontal size makes the two card columns draw beyond the island and
-    // causes their outer values to be clipped.
+    // Match the expanded island width so the outer values of both columns stay visible.
     .frame(width: contentWidth, alignment: .top)
     .fixedSize(horizontal: false, vertical: true)
     .background(.regularMaterial)
@@ -93,147 +99,152 @@ struct CodexBarPopupView: View {
     .id(interfaceLanguage)
   }
 
+  /// Share each provider's data across rows. The tallest cell sets each row's
+  /// height so optional details cannot push later sections out of alignment.
   private func cards(now: Date) -> some View {
-    alignedCards(now: now)
-      .padding(.horizontal, UsageMenuCardLayout.popupOuterHorizontalInset)
-      .frame(width: cardsWidth)
-  }
-
-  /// Each provider used to be a complete vertical card inside one HStack.
-  /// Optional metric details then pushed the following sections independently.
-  /// Build the popup one shared row per section instead: the tallest provider
-  /// cell establishes that row's height, so every later section begins aligned.
-  private func alignedCards(now: Date) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      providerRow { provider in
-        providerHeader(provider: provider, now: now)
+    let cardsWidth = max(contentWidth, UsageMenuCardLayout.columnWidth * CGFloat(providers.count))
+    let columnWidth =
+      (cardsWidth - 2 * UsageMenuCardLayout.popupOuterHorizontalInset) / CGFloat(providers.count)
+    let preferences = store.preferences
+    let sides = preferences.visibleIslandSides
+    let warningMarkers = preferences.alerts
+      ? [preferences.warningPercent, preferences.criticalPercent].map {
+        preferences.remaining ? $0 : 100 - $0
+      } : []
+    let refreshMinutes = store.effectiveRefreshMinutes
+    let refreshDescription = UserFacingText.refreshDescription(store.refreshDescription)
+    let columns = providers.map { provider in
+      let reading = store.readings[provider]
+      let accent = sides.first { $0.provider == provider }?.accent ?? .provider
+      return Column(
+        provider: provider, reading: reading,
+        windows: reading?.popupWindows ?? [],
+        progressColor: store.demoTint ?? accent.color(for: provider, preferences: preferences),
+        resetCredits: CodexResetCreditsPresentation(reading: reading, now: now),
+        samples: store.recentSamples(provider: provider, limit: 6))
+    }
+    return VStack(alignment: .leading, spacing: 0) {
+      providerRow(columns, width: columnWidth) { column in
+        providerHeader(column, now: now)
       }
       .padding(.top, UsageMenuCardLayout.headerOnlyVerticalPadding)
       .padding(.bottom, UsageMenuCardLayout.sectionBottomPadding)
 
-      providerRow { provider in
+      providerRow(columns, width: columnWidth) { column in
         PopupOverviewSection(
-          reading: store.readings[provider],
-          stale: store.readings[provider]?.stale(refreshMinutes: store.effectiveRefreshMinutes) ?? true,
-          refreshDescription: UserFacingText.refreshDescription(store.refreshDescription))
+          reading: column.reading,
+          stale: column.reading?.stale(refreshMinutes: refreshMinutes) ?? true,
+          refreshDescription: refreshDescription)
       }
       .padding(.top, UsageMenuCardLayout.usageSectionTopPadding)
 
-      ForEach(0..<maximumWindowCount, id: \.self) { index in
-        providerRow { provider in
-          metricRow(provider: provider, index: index, now: now)
-        }
-        .padding(.top, 12)
+      // Keep every provider's quota, credits and balance stacked tightly inside
+      // one shared middle band so shorter providers do not leave empty holes
+      // between their own items, while recent samples and costs stay aligned below.
+      providerRow(columns, width: columnWidth) { column in
+        quotaSection(
+          column: column, now: now, warningMarkers: warningMarkers, preferences: preferences)
       }
+      .padding(.top, 8)
 
-      if providers.contains(where: { CodexResetCreditsPresentation(reading: store.readings[$0], now: now) != nil }) {
-        providerRow { provider in
-          if let resetCredits = CodexResetCreditsPresentation(reading: store.readings[provider], now: now) {
-            VStack(alignment: .leading, spacing: 12) {
-              Divider()
-              CodexResetCreditsContent(presentation: resetCredits)
-            }
+      if columns.contains(where: { !$0.samples.isEmpty }) {
+        providerRow(columns, width: columnWidth) { column in
+          if !column.samples.isEmpty {
+            PopupRecentSamplesSection(
+              samples: column.samples,
+              windowTitles: sampleWindowTitles(column.reading),
+              remaining: preferences.remaining)
           }
         }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { store.readings[$0]?.credits != nil }) {
-        providerRow { provider in
-          if let credits = store.readings[provider]?.credits {
-            VStack(alignment: .leading, spacing: 12) {
-              Divider()
-              if provider == .codex {
-                CodexCreditBalanceContent(balance: credits, tint: store.preferences.providerColor(provider))
-              } else {
-                Text(T("可用积分 %@", credits.formatted())).font(.body.weight(.medium))
-              }
-            }
-          }
-        }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { store.readings[$0]?.prepaidBalance != nil }) {
-        providerRow { provider in
-          if let balance = store.readings[provider]?.prepaidBalance {
-            VStack(alignment: .leading, spacing: 12) {
-              Divider()
-              LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
-            }
-          }
-        }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { !recentSamples(provider: $0).isEmpty }) {
-        providerRow { provider in
-          let reading = store.readings[provider]
-          PopupRecentSamplesSection(
-            samples: recentSamples(provider: provider),
-            windowTitles: sampleWindowTitles(reading),
-            remaining: store.preferences.remaining)
-        }
-        .padding(.top, 12)
-      }
-
-      if providers.contains(where: { hasNoQuotaOrBalance($0) }) {
-        providerRow { provider in
-          if hasNoQuotaOrBalance(provider) {
-            Text(T("暂无额度数据")).font(.subheadline).foregroundStyle(.secondary)
-          }
-        }
-        .padding(.top, 12)
+        .padding(.top, 8)
       }
 
       if !store.demoMode {
-        providerRow { provider in
-          costSection(provider: provider)
+        providerRow(columns, width: columnWidth) { column in
+          costSection(provider: column.provider)
         }
-        .padding(.top, 12)
+        .padding(.top, 8)
       }
     }
     .padding(.bottom, UsageMenuCardLayout.sectionBottomPadding)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, UsageMenuCardLayout.popupOuterHorizontalInset)
+    .frame(width: cardsWidth)
   }
 
-  private var maximumWindowCount: Int {
-    providers.map { visibleWindows(store.readings[$0]).count }.max() ?? 0
-  }
+  @ViewBuilder
+  private func quotaSection(
+    column: Column, now: Date, warningMarkers: [Double], preferences: Preferences
+  ) -> some View {
+    let hasWindows = !column.windows.isEmpty
+    let hasResetCredits = column.resetCredits != nil
+    let hasCopilotCredits = column.reading?.copilotCredits != nil
+    let hasCredits = column.reading?.credits != nil
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(column.windows) { window in
+        let metric = metric(window, column: column, now: now, warningMarkers: warningMarkers)
+        MetricRow(metric: metric, title: metric.title, progressColor: column.progressColor)
+      }
 
-  private func hasNoQuotaOrBalance(_ provider: Provider) -> Bool {
-    let reading = store.readings[provider]
-    return reading?.windows.isEmpty != false && reading?.prepaidBalance == nil && reading?.credits == nil
+      if let resetCredits = column.resetCredits {
+        if hasWindows { Divider() }
+        CodexResetCreditsContent(presentation: resetCredits)
+      }
+
+      if let credits = column.reading?.copilotCredits {
+        if hasWindows || hasResetCredits { Divider() }
+        CopilotCreditsRow(credits: credits)
+      }
+
+      if let credits = column.reading?.credits {
+        if hasWindows || hasResetCredits || hasCopilotCredits { Divider() }
+        if column.provider == .codex {
+          CodexCreditBalanceContent(
+            balance: credits, tint: preferences.providerColor(column.provider))
+        } else {
+          Text(T("可用积分 %@", credits.formatted())).font(.body.weight(.medium))
+        }
+      }
+
+      if let balance = column.reading?.prepaidBalance {
+        if hasWindows || hasResetCredits || hasCopilotCredits || hasCredits { Divider() }
+        LabeledContent(
+          T("预付余额"),
+          value: balance.amount.formatted(.currency(code: balance.currencyCode)))
+      }
+
+      if column.hasNoQuotaOrBalance {
+        Text(T("暂无额度数据")).font(.subheadline).foregroundStyle(.secondary)
+      }
+    }
   }
 
   private func providerRow<Content: View>(
-    @ViewBuilder content: @escaping (Provider) -> Content
+    _ columns: [Column], width: CGFloat, @ViewBuilder content: @escaping (Column) -> Content
   ) -> some View {
-    let columnWidth =
-      (cardsWidth - 2 * UsageMenuCardLayout.popupOuterHorizontalInset) / CGFloat(providers.count)
-    return HStack(alignment: .top, spacing: 0) {
-      ForEach(providers) { provider in
+    HStack(alignment: .top, spacing: 0) {
+      ForEach(columns) { column in
         // Keep a real column even when this provider has no content for the row.
         // An empty conditional view otherwise disappears and its sibling expands.
         VStack(alignment: .leading, spacing: 0) {
-          content(provider)
+          content(column)
         }
         .frame(
-          width: columnWidth - 2 * UsageMenuCardLayout.cardHorizontalPadding,
+          width: width - 2 * UsageMenuCardLayout.cardHorizontalPadding,
           alignment: .topLeading)
         .padding(.horizontal, UsageMenuCardLayout.cardHorizontalPadding)
       }
     }
   }
 
-  private func providerHeader(provider: Provider, now: Date) -> some View {
-    let reading = store.readings[provider]
+  private func providerHeader(_ column: Column, now: Date) -> some View {
+    let reading = column.reading
     return VStack(alignment: .leading, spacing: UsageMenuCardLayout.headerContentSpacing) {
       UsageMenuCardHeaderView(
         model: .init(
-          providerName: provider.name, email: reading?.accountEmail ?? "",
+          providerName: column.provider.name, email: reading?.displayAccount ?? "",
           subtitleText: store.demoMode
-            ? T("演示模式")
+            ? T(store.demoData == .defaults ? "默认数据" : "演示模式")
             : reading?.error.map { UserFacingText.value($0) } ?? reading.map {
               T("%d分钟前已更新", max(0, Int(now.timeIntervalSince($0.updatedAt) / 60)))
             } ?? T("等待额度数据"),
@@ -243,27 +254,12 @@ struct CodexBarPopupView: View {
   }
 
   @ViewBuilder
-  private func metricRow(provider: Provider, index: Int, now: Date) -> some View {
-    let windows = visibleWindows(store.readings[provider])
-    if windows.indices.contains(index) {
-      let metric = metric(windows[index], provider: provider, now: now)
-      let accent = store.preferences.visibleIslandSides.first { $0.provider == provider }?.accent
-        ?? .provider
-      MetricRow(
-        metric: metric, layoutMetric: metric, title: metric.title,
-        progressColor: store.demoTint
-          ?? accent.color(for: provider, preferences: store.preferences)
-      )
-    }
-  }
-
-  @ViewBuilder
   private func costSection(provider: Provider) -> some View {
     if let cost = store.costs[provider],
       cost.sessionTokens != nil || cost.sessionCostUSD != nil || cost.last30DaysTokens != nil
         || cost.last30DaysCostUSD != nil
     {
-      VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 6) {
         Divider()
         TokenUsageSectionContent(
           provider: provider,
@@ -285,31 +281,26 @@ struct CodexBarPopupView: View {
   private func money(_ amount: Double?) -> String {
     amount.map { String(format: "$%.2f", $0) } ?? "—"
   }
-  private func recentSamples(provider: Provider) -> [Sample] {
-    Array(store.samples.lazy.filter { $0.provider == provider }.suffix(3).reversed())
-  }
   private func sampleWindowTitles(_ reading: UsageReading?) -> [String: String] {
     Dictionary(
-      uniqueKeysWithValues: (reading?.windows ?? []).map {
+      uniqueKeysWithValues: (reading?.windows ?? []).lazy.map {
         ($0.id, UserFacingText.quotaTitle($0.title))
       })
   }
-  private func visibleWindows(_ reading: UsageReading?) -> [QuotaWindow] {
-    // Synthetic Antigravity aggregate lanes duplicate model rows and are headline-only.
-    reading?.windows.filter { !$0.id.hasPrefix("antigravity-quota-summary-") } ?? []
-  }
-  private func regenerationDetail(_ window: QuotaWindow) -> String? {
+  private func regenerationDetail(_ window: QuotaWindow, showingRemaining: Bool) -> String? {
     guard let regen = window.nextRegenPercent, regen.isFinite, regen > 0,
       window.resetsAt != nil, let remaining = window.remainingPercent
     else { return nil }
     let recovered = min(100, remaining + regen)
-    let value = store.preferences.remaining ? recovered : 100 - recovered
-    return T("下次恢复后 %.0f%% %@", value, T(store.preferences.remaining ? "剩余" : "已用"))
+    let value = showingRemaining ? recovered : 100 - recovered
+    return T("下次恢复后 %.0f%% %@", value, T(showingRemaining ? "剩余" : "已用"))
   }
 
-  private func metric(_ window: QuotaWindow, provider: Provider, now: Date)
+  private func metric(_ window: QuotaWindow, column: Column, now: Date, warningMarkers: [Double])
     -> UsageMenuCardView.Model.Metric
   {
+    let provider = column.provider
+    let preferences = store.preferences
     let title: String
     if provider != .antigravity && window.id == "primary" && window.minutes == 300 {
       title = T("会话")
@@ -318,7 +309,7 @@ struct CodexBarPopupView: View {
     } else {
       title = UserFacingText.quotaTitle(window.title)
     }
-    let pace = !store.demoMode && store.readings[provider]?.error == nil
+    let pace = !store.demoMode && column.reading?.error == nil
       ? UsagePaceText.quotaPace(window, provider: provider, now: now) : nil
     let detail = pace.map { UsagePaceText.weeklyDetail(provider: provider, pace: $0, now: now) }
     // The Qoder plugin puts its absolute credits in the reset description,
@@ -328,26 +319,24 @@ struct CodexBarPopupView: View {
       : nil
     let resetText = qoderCredits != nil && window.resetsAt == nil
       ? nil
-      : ResetLabel(window: window, absolute: store.preferences.absoluteResetTime).text(now: now)
+      : ResetLabel(window: window, absolute: preferences.absoluteResetTime).text(now: now)
     return .init(
       id: window.id, title: title,
-      percent: window.percent(remaining: store.preferences.remaining) ?? 0,
-      percentStyle: store.preferences.remaining ? .left : .used,
+      percent: window.percent(remaining: preferences.remaining) ?? 0,
+      percentStyle: preferences.remaining ? .left : .used,
       statusText: window.usedPercent == nil ? T("暂无额度数据") : nil,
       resetText: resetText,
-      detailText: qoderCredits ?? regenerationDetail(window), detailLeftText: detail?.leftLabel,
+      detailText: qoderCredits ?? regenerationDetail(window, showingRemaining: preferences.remaining),
+      detailLeftText: detail?.leftLabel,
       detailRightText: detail?.rightLabel,
       pacePercent: pace.flatMap {
         $0.stage == .onTrack
           ? nil
-          : (store.preferences.remaining ? 100 - $0.expectedUsedPercent : $0.expectedUsedPercent)
+          : (preferences.remaining ? 100 - $0.expectedUsedPercent : $0.expectedUsedPercent)
       },
       detailIsPaceDerived: pace != nil,
       paceOnTop: pace.map { $0.actualUsedPercent <= $0.expectedUsedPercent } ?? true,
-      warningMarkerPercents: store.preferences.alerts
-        ? [store.preferences.warningPercent, store.preferences.criticalPercent].map {
-          store.preferences.remaining ? $0 : 100 - $0
-        } : [])
+      warningMarkerPercents: warningMarkers)
   }
 }
 
@@ -357,7 +346,7 @@ private struct PopupOverviewSection: View {
   let refreshDescription: String
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 5) {
       HStack {
         Label(T("额度概览"), systemImage: "chart.bar.xaxis")
           .font(.subheadline.weight(.semibold))
@@ -368,16 +357,17 @@ private struct PopupOverviewSection: View {
       }
       HStack(spacing: 0) {
         summary(T("采集"), sourceLabel(reading?.source))
-        Divider().frame(height: 28).padding(.horizontal, 12)
+        Divider().frame(height: 22).padding(.horizontal, 12)
         summary(T("刷新"), refreshDescription)
       }
     }
-    .padding(10)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 7)
     .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
   }
 
   private func summary(_ title: String, _ value: String) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: 1) {
       Text(title).font(.caption2).foregroundStyle(.secondary)
       Text(value).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
     }
@@ -396,29 +386,27 @@ private struct PopupRecentSamplesSection: View {
   let remaining: Bool
 
   var body: some View {
-    guard !samples.isEmpty else { return AnyView(EmptyView()) }
-    return AnyView(
-      VStack(alignment: .leading, spacing: 6) {
-        Divider()
-        Label(T("最近本地采样"), systemImage: "clock.arrow.circlepath")
-          .font(.subheadline.weight(.semibold))
-        ForEach(samples) { sample in
-          HStack {
-            Text(label(for: sample))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.tail)
-            Spacer(minLength: 12)
-            Text(UserFacingText.time(sample.date))
-              .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-              .frame(width: 58, alignment: .trailing)
-            Text(String(format: "%.0f%%", remaining ? 100 - sample.used : sample.used))
-              .font(.caption.weight(.semibold)).monospacedDigit()
-              .frame(width: 38, alignment: .trailing)
-          }
+    VStack(alignment: .leading, spacing: 3) {
+      Divider()
+      Label(T("最近本地采样"), systemImage: "clock.arrow.circlepath")
+        .font(.subheadline.weight(.semibold))
+      ForEach(samples) { sample in
+        HStack {
+          Text(label(for: sample))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Spacer(minLength: 12)
+          Text(UserFacingText.time(sample.date))
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            .frame(width: 58, alignment: .trailing)
+          Text(String(format: "%.0f%%", remaining ? 100 - sample.used : sample.used))
+            .font(.caption.weight(.semibold)).monospacedDigit()
+            .frame(width: 38, alignment: .trailing)
         }
-      })
+      }
+    }
   }
 
   private func label(for sample: Sample) -> String {
@@ -435,7 +423,7 @@ private struct PopupRecentSamplesSection: View {
 
 private struct PopupUnavailableCostSection: View {
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: 3) {
       Divider()
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Label(T("Token 与费用"), systemImage: "chart.line.uptrend.xyaxis")

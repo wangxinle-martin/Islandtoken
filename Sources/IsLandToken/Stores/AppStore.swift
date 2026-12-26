@@ -4,6 +4,10 @@ import IslandCore
 import SwiftUI
 import UserNotifications
 
+enum DemoData {
+  case defaults, preset
+}
+
 enum DemoPreset: String, CaseIterable, Identifiable {
   case full = "100%"
   case half = "50%"
@@ -32,10 +36,10 @@ final class AppStore: ObservableObject {
   var preferences: Preferences {
     get { storedPreferences }
     set {
+      // MenuBarExtra writes its insertion binding back during scene reconciliation.
+      guard newValue != storedPreferences else { return }
       var corrected = newValue
       corrected.normalize()
-      // MenuBarExtra writes its insertion binding during scene reconciliation, even
-      // when unchanged. Reject no-op writes BEFORE @Published sends objectWillChange.
       guard corrected != storedPreferences else { return }
       let cadenceChanged = corrected.refreshMinutes != storedPreferences.refreshMinutes
         || corrected.lowPowerMode != storedPreferences.lowPowerMode
@@ -48,10 +52,41 @@ final class AppStore: ObservableObject {
   }
   @Published var readings: [Provider: UsageReading] = [:]
   @Published private(set) var authorizingBrowserProvider: Provider?
-  @Published var samples: [Sample] = []
+  @Published private(set) var browserChecks: [Provider: String] = [:]
+  @Published private(set) var claudeCheck: String?
+  @Published private(set) var checkingClaude = false
+
+  func verifyClaude() async {
+    guard !checkingClaude, !demoMode else { return }
+    checkingClaude = true
+    defer { checkingClaude = false }
+    claudeCheck = await UsageService.verifyClaudeKeychain()
+  }
+
+  func browserStatus(_ provider: Provider) -> String {
+    if authorizingBrowserProvider == provider { return "正在验证…" }
+    if readings[provider]?.error == UsageParser.browserCookieKeychainError { return "需要授权" }
+    return browserChecks[provider] ?? "尚未验证"
+  }
+
+  private struct SampleSeries: Hashable {
+    let provider: Provider
+    let windowID: String?
+  }
+
+  private var recentHistoryCache: [SampleSeries: (limit: Int, samples: [Sample])] = [:]
+  private var sortedHistoryCache: [SampleSeries: [Sample]] = [:]
+  @Published var samples: [Sample] = [] {
+    didSet {
+      // Refreshes, restored history and demo data all replace or mutate this array.
+      recentHistoryCache.removeAll()
+      sortedHistoryCache.removeAll()
+    }
+  }
   @Published var dashboardOpen = false
   @Published var costs: [Provider: CostReading] = [:]
   @Published var costErrors: [Provider: String] = [:]
+  @Published private(set) var refreshingUsageProviders: Set<Provider> = []
   @Published var refreshing = false {
     willSet { if newValue && !refreshAnimationActive { chooseRefreshAnimation() } }
   }
@@ -92,7 +127,8 @@ final class AppStore: ObservableObject {
     }
   }
   @Published var nextRefresh: Date?
-  @Published var demoMode = false
+  @Published private(set) var demoData: DemoData?
+  var demoMode: Bool { demoData != nil }
   @Published private(set) var demoPreset: DemoPreset = .full
   @Published var notice: String?
   @Published private(set) var resetEvent = UUID()
@@ -238,106 +274,126 @@ final class AppStore: ObservableObject {
   }
 
   func refresh() async {
-    guard !refreshing, !demoMode else { return }
-    refreshing = true
-    let generation = dataGeneration
-    defer { if generation == dataGeneration { refreshing = false } }
-    guard await acquireCollection(generation: generation) else { return }
-    defer { collectionBusy = false }
-    let settings = preferences
-    // Run provider collectors sequentially under the shared usage/cost lock.
-    let providers = settings.providersToFetch
-    var observedSamples = Set(samples.map(\.id))
-    for provider in providers {
-      guard generation == dataGeneration, !Task.isCancelled else { return }
-      let reading: UsageReading
-      do {
-        reading = try await UsageService.fetch(provider, preferences: settings)
-      } catch {
-        reading = UsageReading(
-          provider: provider, source: "未连接",
-          error: (error as? UsageError)?.localizedDescription ?? "采集失败，请检查平台配置。")
-      }
-      guard generation == dataGeneration, !Task.isCancelled else { return }
-      handleNotificationTransitions(old: readings[reading.provider], new: reading)
-      if reading.error != nil, var previous = readings[reading.provider] {
-        previous.error = reading.error
-        readings[reading.provider] = previous
-      } else {
-        readings[reading.provider] = reading
-      }
-      if reading.error == nil {
-        for window in reading.windows {
-          if let used = window.usedPercent, used.isFinite {
-            // Cached CLI responses must not create fake new historical observations.
-            let sample = Sample(
-              provider: reading.provider, windowID: window.id, date: reading.updatedAt,
-              used: used)
-            if observedSamples.insert(sample.id).inserted { samples.append(sample) }
-          }
-        }
-        alertIfNeeded(reading)
-        remindAboutCodexDeadlines(reading)
-      }
-    }
-    guard generation == dataGeneration, !Task.isCancelled else { return }
-    let retentionCutoff = Date().addingTimeInterval(-30 * 86400)
-    samples = Array(
-      samples.filter { $0.date > retentionCutoff }.sorted {
-        $0.date < $1.date
-      }.suffix(60000))
-    persist()
-    lastRefreshFinished = Date()
-    refreshing = false
+    await refreshUsage(preferences.providersToFetch)
   }
-  /// Refreshes one provider from its dedicated settings page without collecting every enabled provider.
+
   func refreshProvider(_ provider: Provider, authorizeBrowserCookies: Bool = false) async {
+    if authorizeBrowserCookies {
+      guard authorizingBrowserProvider != provider else { return }
+      guard !refreshing, !demoMode else {
+        browserChecks[provider] = "请退出演示模式并等待刷新结束后重试"
+        return
+      }
+      browserChecks[provider] = nil
+    }
+    await refreshUsage([provider], authorizeBrowserCookies: authorizeBrowserCookies)
+  }
+
+  private func refreshUsage(_ providers: [Provider], authorizeBrowserCookies: Bool = false) async {
     guard !refreshing, !demoMode else { return }
     refreshing = true
-    if authorizeBrowserCookies { authorizingBrowserProvider = provider }
     let generation = dataGeneration
+    if authorizeBrowserCookies { authorizingBrowserProvider = providers.first }
     defer {
       if generation == dataGeneration {
         authorizingBrowserProvider = nil
+        if !refreshingUsageProviders.isEmpty { refreshingUsageProviders = [] }
         refreshing = false
       }
     }
     guard await acquireCollection(generation: generation) else { return }
     defer { collectionBusy = false }
     let settings = preferences
-    let reading: UsageReading
-    do {
-      reading = try await UsageService.fetch(
-        provider, preferences: settings, authorizeBrowserCookies: authorizeBrowserCookies)
-    } catch {
-      reading = UsageReading(
-        provider: provider, source: "未连接",
-        error: (error as? UsageError)?.localizedDescription ?? "采集失败，请检查平台配置。")
-    }
-    guard generation == dataGeneration, !Task.isCancelled else { return }
-    handleNotificationTransitions(old: readings[provider], new: reading)
-    if reading.error != nil, var previous = readings[provider] {
-      previous.error = reading.error
-      readings[provider] = previous
-    } else {
-      readings[provider] = reading
-    }
-    if reading.error == nil {
-      var observed = Set(samples.map(\.id))
-      for window in reading.windows where window.usedPercent?.isFinite == true {
-        let sample = Sample(
-          provider: provider, windowID: window.id, date: reading.updatedAt,
-          used: window.usedPercent!)
-        if observed.insert(sample.id).inserted { samples.append(sample) }
+    refreshingUsageProviders = Set(providers)
+    var observedSamples = Set(samples.lazy.map(ObservationKey.init))
+    await withTaskGroup(of: UsageReading.self) { group in
+      for provider in providers {
+        group.addTask {
+          do {
+            return try await UsageService.fetch(
+              provider, preferences: settings, authorizeBrowserCookies: authorizeBrowserCookies)
+          } catch {
+            return UsageReading(
+              provider: provider, source: "未连接",
+              error: (error as? UsageError)?.localizedDescription ?? "采集失败，请检查平台配置。")
+          }
+        }
       }
-      alertIfNeeded(reading)
-      remindAboutCodexDeadlines(reading)
+      for await reading in group {
+        guard generation == dataGeneration, !Task.isCancelled else {
+          group.cancelAll()
+          return
+        }
+        handleNotificationTransitions(old: readings[reading.provider], new: reading)
+        if reading.error != nil, var previous = readings[reading.provider] {
+          previous.error = reading.error
+          readings[reading.provider] = previous
+        } else {
+          readings[reading.provider] = reading
+        }
+        if reading.error == nil {
+          appendSamples(from: reading, observed: &observedSamples)
+          alertIfNeeded(reading)
+          remindAboutCodexDeadlines(reading)
+        }
+        if authorizeBrowserCookies {
+          browserChecks[reading.provider] = reading.error == nil
+            ? "浏览器授权流程完成，额度已刷新" : reading.error ?? "无法确认钥匙串权限"
+        } else if reading.error == UsageParser.browserCookieKeychainError || reading.error == UsageParser.loginExpiredError {
+          browserChecks[reading.provider] = nil
+        }
+        refreshingUsageProviders.remove(reading.provider)
+      }
     }
-    let cutoff = Date().addingTimeInterval(-30 * 86400)
-    samples = Array(samples.filter { $0.date > cutoff }.sorted { $0.date < $1.date }.suffix(60000))
-    persist()
+    guard generation == dataGeneration, !demoMode, !Task.isCancelled else { return }
+    trimHistory()
+    do {
+      // Keep the collection slot until the live snapshot has been written.
+      try await Self.persist(samples: samples, readings: readings, in: directory)
+    } catch {
+      if generation == dataGeneration { notice = "本地历史保存失败，本次数据仍可查看。" }
+    }
+    guard generation == dataGeneration else { return }
     lastRefreshFinished = Date()
   }
+
+  // Match Sample.id without formatting every timestamp and concatenating strings.
+  private struct ObservationKey: Hashable {
+    let provider: Provider
+    let windowID: String
+    let timestamp: TimeInterval
+
+    init(_ sample: Sample) {
+      provider = sample.provider
+      windowID = sample.windowID
+      timestamp = sample.date.timeIntervalSince1970
+    }
+  }
+
+  private func appendSamples(from reading: UsageReading, observed: inout Set<ObservationKey>) {
+    let additions = reading.windows.compactMap { window -> Sample? in
+      guard let used = window.usedPercent, used.isFinite else { return nil }
+      let sample = Sample(
+        provider: reading.provider, windowID: window.id, date: reading.updatedAt, used: used)
+      // A cached response can repeat an observation from an earlier refresh.
+      return observed.insert(ObservationKey(sample)).inserted ? sample : nil
+    }
+    if !additions.isEmpty { samples.append(contentsOf: additions) }
+  }
+
+  private func trimHistory() {
+    let cutoff = Date().addingTimeInterval(-30 * 86400)
+    let ordered = zip(samples, samples.dropFirst()).allSatisfy { $0.date <= $1.date }
+    let rows = ordered ? samples : samples.sorted { $0.date < $1.date }
+    let first = rows.firstIndex { $0.date > cutoff } ?? rows.endIndex
+    let start = max(first, rows.count - 60_000)
+    if start > 0 {
+      samples = Array(rows[start...])
+    } else if !ordered {
+      samples = rows
+    }
+  }
+
   private func handleNotificationTransitions(old: UsageReading?, new: UsageReading) {
     if new.error == UsageParser.loginExpiredError, old?.error != new.error,
       preferences.notifyLoginExpiry, shouldDeliverQuotaNotification
@@ -351,7 +407,7 @@ final class AppStore: ObservableObject {
     var shouldCelebrate = false
     for window in new.windows {
       let key = "\(new.provider.rawValue)-\(window.id)"
-      let title = UserFacingText.quotaTitle(window.title)
+      var title: String { UserFacingText.quotaTitle(window.title) }
       let session = window.minutes == 300
       let weekly = window.minutes == 10080
       if preferences.notifyPace, deliver, [.codex, .claude].contains(new.provider),
@@ -409,7 +465,6 @@ final class AppStore: ObservableObject {
       uniqueKeysWithValues: preferences.providersToFetch.map {
         ($0, "本地采集当前不提供 Token 与费用记录。")
       })
-    refreshingCost = false
   }
   func refreshCost(for provider: Provider) async {
     guard !demoMode else { return }
@@ -417,40 +472,66 @@ final class AppStore: ObservableObject {
     costErrors[provider] = "本地采集当前不提供 Token 与费用记录。"
   }
   func history(provider: Provider, windowID: String) -> [Sample] {
+    recentHistory(for: SampleSeries(provider: provider, windowID: windowID), limit: 144)
+  }
+
+  func recentSamples(provider: Provider, limit: Int) -> [Sample] {
+    let series = SampleSeries(provider: provider, windowID: nil)
+    return Array(recentHistory(for: series, limit: limit).reversed())
+  }
+
+  // Preserve storage order for sparklines, even while providers finish out of order.
+  private func recentHistory(for series: SampleSeries, limit: Int) -> [Sample] {
+    guard limit > 0 else { return [] }
+    if let cached = recentHistoryCache[series], cached.limit == limit { return cached.samples }
     var recent: [Sample] = []
-    recent.reserveCapacity(144)
-    for sample in samples.reversed() {
-      guard sample.provider == provider && sample.windowID == windowID else { continue }
+    recent.reserveCapacity(min(limit, samples.count))
+    for sample in samples.reversed() where sample.provider == series.provider {
+      if let windowID = series.windowID, sample.windowID != windowID { continue }
       recent.append(sample)
-      if recent.count == 144 { break }
+      if recent.count == limit { break }
     }
-    return Array(recent.reversed())
+    recent.reverse()
+    recentHistoryCache[series] = (limit, recent)
+    return recent
   }
+
   func history(provider: Provider, windowID: String, in range: Range<Date>) -> [Sample] {
-    samples.filter {
-      $0.provider == provider && $0.windowID == windowID && range.contains($0.date)
-    }.sorted { $0.date < $1.date }
+    let series = SampleSeries(provider: provider, windowID: windowID)
+    if sortedHistoryCache[series] == nil {
+      sortedHistoryCache[series] = samples.filter {
+        $0.provider == provider && $0.windowID == windowID
+      }.sorted { $0.date < $1.date }
+    }
+    let rows = sortedHistoryCache[series] ?? []
+    let start = rows.lowerBound(for: range.lowerBound)
+    let end = rows.lowerBound(for: range.upperBound)
+    return Array(rows[start..<end])
   }
-  func setDemo(_ value: Bool) {
-    guard value != demoMode else { return }
-    // Invalidate suspended requests before replacing the active data set.
-    dataGeneration = UUID()
-    refreshTask?.cancel()
-    refreshTask = nil
-    automaticRefreshTask?.cancel()
-    automaticRefreshTask = nil
-    authorizingBrowserProvider = nil
-    refreshing = false
-    refreshingCost = false
-    nextRefresh = nil
-    lastCostRefresh = nil
-    if value {
+
+  func setDemo(_ enabled: Bool, data: DemoData = .preset) {
+    let next = enabled ? data : nil
+    guard next != demoData else { return }
+    if !demoMode {
+      // Capture live data only once, even when switching between previews.
+      dataGeneration = UUID()
+      refreshTask?.cancel()
+      refreshTask = nil
+      automaticRefreshTask?.cancel()
+      automaticRefreshTask = nil
+      authorizingBrowserProvider = nil
+      refreshingUsageProviders = []
+      refreshing = false
+      refreshingCost = false
+      nextRefresh = nil
+      lastCostRefresh = nil
       liveReadings = readings
       liveSamples = samples
-      demoMode = true
+    }
+    demoData = next
+    if enabled {
       regenerateDemo()
     } else {
-      demoMode = false
       readings = liveReadings
       samples = liveSamples
       liveReadings = [:]
@@ -461,10 +542,10 @@ final class AppStore: ObservableObject {
   func setDemoPreset(_ preset: DemoPreset) {
     demoPreset = preset
     defaults.set(preset.rawValue, forKey: "demoPreset")
-    if demoMode { regenerateDemo() }
+    if demoData == .preset { regenerateDemo() }
   }
   var demoTint: Color? {
-    guard demoMode else { return nil }
+    guard demoData == .preset else { return nil }
     switch demoPreset {
     case .warning: return .orange
     case .critical: return .red
@@ -473,6 +554,8 @@ final class AppStore: ObservableObject {
   }
   private func regenerateDemo() {
     let generatedAt = Date()
+    let useDefaults = demoData == .defaults
+    let randomize = !useDefaults && demoPreset.usesRandomData
     var demoReadings: [Provider: UsageReading] = [:]
     var demoSamples: [Sample] = []
     demoReadings.reserveCapacity(Provider.allCases.count)
@@ -481,7 +564,7 @@ final class AppStore: ObservableObject {
     for provider in Provider.allCases {
       let windowCount = provider == .antigravity ? 6 : 2
       var randomRemaining: [Double] = []
-      if demoPreset.usesRandomData {
+      if randomize {
         randomRemaining.reserveCapacity(windowCount)
         while randomRemaining.count < windowCount {
           let value = Double(Int.random(in: 3...97))
@@ -489,7 +572,8 @@ final class AppStore: ObservableObject {
         }
       }
       func remaining(at index: Int) -> Double {
-        demoPreset.usesRandomData ? randomRemaining[index] : demoPreset.remaining
+        if useDefaults { return index.isMultiple(of: 2) ? 75 : 50 }
+        return randomize ? randomRemaining[index] : demoPreset.remaining
       }
       var windows = [
         QuotaWindow(
@@ -504,23 +588,40 @@ final class AppStore: ObservableObject {
       if provider == .antigravity {
         for group in ["gemini", "3p"] {
           let index = group == "gemini" ? 2 : 4
+          let family = group == "gemini" ? "Gemini" : "Claude / GPT"
           windows.append(contentsOf: [
             QuotaWindow(
-              id: "antigravity-quota-summary-\(group)-5h", title: "5 小时额度",
+              id: "antigravity-quota-summary-\(group)-5h", title: "\(family) · 5 小时额度",
               usedPercent: 100 - remaining(at: index),
               minutes: 300, resetsAt: generatedAt.addingTimeInterval(7200)),
             QuotaWindow(
-              id: "antigravity-quota-summary-\(group)-weekly", title: "7 天额度",
+              id: "antigravity-quota-summary-\(group)-weekly", title: "\(family) · 7 天额度",
               usedPercent: 100 - remaining(at: index + 1),
               minutes: 10080, resetsAt: generatedAt.addingTimeInterval(230000)),
           ])
         }
       }
-      demoReadings[provider] = UsageReading(
-        provider: provider, windows: windows, source: "演示数据", plan: "DEMO")
+      if useDefaults {
+        let side = preferences.islandConfiguration(for: provider)
+        for id in side.windowIDs where !side.isCredit(id) && !windows.contains(where: { $0.id == id }) {
+          let model = liveReadings[provider]?.window(id)
+          windows.append(QuotaWindow(
+            id: id, title: model?.title ?? id, usedPercent: 100 - remaining(at: windows.count),
+            minutes: model?.minutes))
+        }
+      }
+      var reading = UsageReading(
+        provider: provider, windows: windows, updatedAt: generatedAt,
+        source: useDefaults ? "默认数据" : "演示数据", plan: "DEMO")
+      if useDefaults && provider == .codex { reading.credits = 750 }
+      if useDefaults && provider == .copilot {
+        reading.copilotCredits = .init(
+          amount: 250, total: 1000, used: "250", caption: "250 / 1000", reset: nil)
+      }
+      demoReadings[provider] = reading
       for window in windows {
         guard let used = window.usedPercent else { continue }
-        let trendStep = demoPreset.usesRandomData ? Double.random(in: 0.35...1.05) : 0.7
+        let trendStep = randomize ? Double.random(in: 0.35...1.05) : 0.7
         for n in 0..<36 {
           demoSamples.append(
             Sample(
@@ -635,22 +736,22 @@ final class AppStore: ObservableObject {
       }
     }
   }
-  private func persist() {
-    guard !demoMode else { return }
-    do {
-      try FileManager.default.createDirectory(
-        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      try JSONEncoder().encode(samples).write(
-        to: directory.appendingPathComponent("history.json"), options: .atomic)
-      let cachedReadings = readings.values.map { reading in
-        var cached = reading
-        cached.resetCredits = nil
-        cached.resetCreditSummary = nil
-        return cached
-      }
-      try JSONEncoder().encode(cachedReadings).write(
-        to: directory.appendingPathComponent("readings.json"), options: .atomic)
-    } catch { notice = "本地历史保存失败，本次数据仍可查看。" }
+  private nonisolated static func persist(
+    samples: [Sample], readings: [Provider: UsageReading], in directory: URL
+  ) async throws {
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let encoder = JSONEncoder()
+    try encoder.encode(samples).write(
+      to: directory.appendingPathComponent("history.json"), options: .atomic)
+    let cachedReadings = readings.values.map { reading in
+      var cached = reading
+      cached.resetCredits = nil
+      cached.resetCreditSummary = nil
+      return cached
+    }
+    try encoder.encode(cachedReadings).write(
+      to: directory.appendingPathComponent("readings.json"), options: .atomic)
   }
   func exportHistory() {
     let panel = NSSavePanel()
@@ -672,5 +773,22 @@ final class AppStore: ObservableObject {
       ["=", "+", "-", "@", "\t", "\r"].contains(where: { value.hasPrefix($0) })
       ? "'" + value : value
     return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+  }
+}
+
+private extension Array where Element == Sample {
+  /// First sample at or after `date` in a chronologically sorted series.
+  func lowerBound(for date: Date) -> Int {
+    var low = startIndex
+    var high = endIndex
+    while low < high {
+      let middle = low + (high - low) / 2
+      if self[middle].date < date {
+        low = middle + 1
+      } else {
+        high = middle
+      }
+    }
+    return low
   }
 }

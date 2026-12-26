@@ -7,57 +7,80 @@ enum UsageService {
   static let browserAuthorizationFailed =
     "浏览器授权未完成。请确认已在浏览器登录，并在 macOS 钥匙串提示出现时允许访问，然后重试。"
 
-  static func resolveCLI(custom: String = "", preferInstalledApp: Bool = false) -> String? {
+  private static let defaultCLIPaths: [String] = {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCLI").path
-    let installedApps = [
+    return [
+      Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCLI").path,
       "/Applications/CodexBar.app/Contents/Helpers/CodexBarCLI",
       home + "/Applications/CodexBar.app/Contents/Helpers/CodexBarCLI",
+      "/opt/homebrew/bin/codexbar", "/usr/local/bin/codexbar",
     ]
-    let appCandidates = preferInstalledApp ? installedApps + [bundled] : [bundled] + installedApps
-    let candidates = [custom] + appCandidates + ["/opt/homebrew/bin/codexbar", "/usr/local/bin/codexbar"]
-    return candidates.first {
-      !$0.isEmpty && FileManager.default.isExecutableFile(atPath: NSString(string: $0).expandingTildeInPath)
-    }.map { NSString(string: $0).expandingTildeInPath }
+  }()
+
+  static func resolveCLI(custom: String = "") -> String? {
+    func isExecutable(_ path: String) -> Bool {
+      var directory: ObjCBool = false
+      return !path.isEmpty && FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+        && !directory.boolValue && FileManager.default.isExecutableFile(atPath: path)
+    }
+    let customPath = (custom as NSString).expandingTildeInPath
+    if isExecutable(customPath) { return customPath }
+    return defaultCLIPaths.first(where: isExecutable)
   }
   static func fetch(
     _ provider: Provider, preferences: Preferences, authorizeBrowserCookies: Bool = false
   ) async throws -> UsageReading {
-    let cli = providerCLI(provider, custom: preferences.cliPath)
-    let configuredSource = provider.supportsLocalCollection && cli != nil
-      ? try? ProviderConnection.configuredSource(for: provider) : nil
-    if provider.supportsLocalCollection, !authorizeBrowserCookies,
-      configuredSource == nil || configuredSource == "auto"
-    {
-      do { return try await direct(provider) } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        if let cli { return try await codexBar(provider, cli: cli) }
-        throw error
+    guard let cli = resolveCLI(custom: preferences.cliPath) else {
+      if provider.supportsLocalCollection && !authorizeBrowserCookies {
+        return try await direct(provider)
       }
-    }
-    guard let cli else {
       throw UsageError.message("未找到本地登录或 CodexBar 采集程序。")
     }
     if authorizeBrowserCookies {
       // Refresh the same helper's cache, then collect with the saved source.
-      do {
-        _ = try await ProcessRunner.run(
-          cli, arguments: ["cookie", "refresh", "--provider", provider.rawValue,
-                           "--allow-keychain-prompt", "--format", "json"], timeout: 120,
-          requireSuccess: true)
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        throw UsageError.message(browserAuthorizationFailed)
-      }
+      // Cookie refresh reports classified failures in JSON even on nonzero exit.
+      let result = try await ProcessRunner.run(
+        cli, arguments: ["cookie", "refresh", "--provider", provider.rawValue,
+                         "--allow-keychain-prompt", "--format", "json"], timeout: 120)
+      try validateBrowserRefresh(result, provider: provider)
     }
     return try await codexBar(provider, cli: cli)
   }
 
-  static func providerCLI(_ provider: Provider, custom: String) -> String? {
-    // Qoder's existing browser authorization is tied to the helper's signing identity.
-    resolveCLI(custom: custom, preferInstalledApp: provider == .qoder)
+  static func validateBrowserRefresh(_ data: Data, provider: Provider) throws {
+    struct Result: Decodable {
+      let provider: String
+      let status: String
+      let message: String?
+    }
+    guard let rows = try? JSONDecoder().decode([Result].self, from: data),
+          let row = rows.first(where: { $0.provider == provider.rawValue }) else {
+      throw UsageError.message("无法确认浏览器授权结果，请检查 CodexBar 版本。")
+    }
+    guard row.status != "refreshed" else { return }
+    // Map only recognized messages. Never surface raw helper output.
+    let message = row.message?.lowercased() ?? ""
+    let reason: String
+    if row.status == "skipped" {
+      reason = "浏览器授权已跳过，请将 Cookie 模式设为自动。"
+    } else if message.contains("disabled in codexbar") {
+      reason = "CodexBar 已禁用钥匙串访问，请在 CodexBar 设置中开启。"
+    } else if row.status == "blocked" || message.contains("decryption was declined in keychain") {
+      reason = "钥匙串访问受阻，请重新授权并在系统提示中允许访问。"
+    } else if message.contains("permission was denied") {
+      reason = "浏览器会话访问被拒绝，请检查访问权限。"
+    } else if message.contains("could not be reached") {
+      reason = "无法连接提供商，请检查网络后重试。"
+    } else if message.contains("rate limited") {
+      reason = "请求受到限流，将在下一刷新周期重试。"
+    } else if message.contains("could not be saved") || message.contains("cache could not be read") {
+      reason = "无法读写浏览器登录缓存，请检查 CodexBar 配置。"
+    } else if message.contains("rejected the browser session") || message.contains("no browser session") {
+      reason = provider == .workbuddy ? "未验证到有效的 WorkBuddy 网页登录，请在 Chrome 中登录后重新授权。" : UsageParser.loginExpiredError
+    } else {
+      reason = browserAuthorizationFailed
+    }
+    throw UsageError.message(reason)
   }
 
   private static func codexBar(_ provider: Provider, cli: String) async throws -> UsageReading {
@@ -144,15 +167,39 @@ enum UsageService {
     {
       return credentials
     }
+    return try claudeKeychain(interactive: false)
+  }
+
+  static func verifyClaudeKeychain() async -> String {
+    await Task.detached(priority: .userInitiated) {
+      do {
+        _ = try claudeKeychain(interactive: true)
+        return "已验证，可读取 Claude 登录凭据"
+      } catch {
+        return (error as? UsageError)?.localizedDescription ?? "无法确认钥匙串权限"
+      }
+    }.value
+  }
+
+  private static func claudeKeychain(interactive: Bool) throws -> LocalCredentials {
     let context = LAContext()
-    context.interactionNotAllowed = true
+    context.interactionNotAllowed = !interactive
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "Claude Code-credentials", kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitOne, kSecUseAuthenticationContext as String: context,
     ]
     var result: CFTypeRef?
-    if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if interactive && status != errSecSuccess {
+      switch status {
+      case errSecUserCanceled: throw UsageError.message("已取消授权")
+      case errSecItemNotFound: throw UsageError.message("未找到凭据，请先登录 Claude Code")
+      case errSecAuthFailed, errSecInteractionNotAllowed: throw UsageError.message("未获授权，请解锁钥匙串后重试")
+      default: throw UsageError.message("无法确认钥匙串权限")
+      }
+    }
+    if status == errSecSuccess,
       let data = result as? Data, let credentials = claudeCredentials(data)
     {
       return credentials

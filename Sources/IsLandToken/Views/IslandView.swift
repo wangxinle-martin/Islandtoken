@@ -6,26 +6,32 @@ struct IslandView: View {
   @ObservedObject var state: IslandState
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var displayedShellWidth: CGFloat?
-  @State private var displayedShellOffsetX: CGFloat?
-  @State private var displayedShellExpansion: CGFloat?
+  @State private var displayedShellLayout: IslandShellLayout?
 
   var body: some View {
-    let layout = state.headlineLayout(store.preferences)
+    let layout = state.layout(store.preferences)
+    let headlines = layout.headlines
+    let shellTarget = IslandShellLayout(
+      width: layout.width, offsetX: layout.contentOffsetX, expansion: state.shellExpanded ? 1 : 0)
+    let shellLayout = displayedShellLayout ?? shellTarget
+    let notchAttachment = layout.notchAttachment
+    let islandShape = IslandShape(
+      expansionProgress: shellLayout.expansion, notchAttachment: notchAttachment)
     let selectedMusicStyle = store.preferences.musicWaveStyle
     let musicStyle = selectedMusicStyle == .random ? state.randomMusicStyle : selectedMusicStyle
     let showsMusicAnimation = state.musicPlaying && musicStyle != .off
     let placesMusicAtBottom = musicStyle == .bars || musicStyle == .shortLines || musicStyle == .polyline
+    let placesMusicBelowIsland = musicStyle == .reflectedLines || musicStyle == .reflectedBars
     VStack(spacing: 0) {
       VStack(spacing: 0) {
         Button {
           AppDelegate.shared?.island?.showDetailsFromHeadline()
         } label: {
           HStack(spacing: 0) {
-            if layout.placement == .left { headlineAccessories }
+            if headlines.placement == .left { headlineAccessories(headlines) }
             IslandHeadlines(
-              store: store, revealed: state.displaysRevealedHeadline, items: layout.leading,
-              outerEdge: .leading, expansion: state.leftHeaderExpansion(store.preferences))
+              store: store, revealed: state.displaysRevealedHeadline, side: headlines.leading,
+              outerEdge: .leading, expansion: layout.leftExpansion)
             Color.clear.frame(width: state.notchWidth)
               .overlay(alignment: .bottom) {
                 if store.demoMode {
@@ -34,9 +40,9 @@ struct IslandView: View {
                 }
               }
             IslandHeadlines(
-              store: store, revealed: state.displaysRevealedHeadline, items: layout.trailing,
-              outerEdge: .trailing, expansion: state.rightHeaderExpansion(store.preferences))
-            if layout.placement != .left { headlineAccessories }
+              store: store, revealed: state.displaysRevealedHeadline, side: headlines.trailing,
+              outerEdge: .trailing, expansion: layout.rightExpansion)
+            if headlines.placement != .left { headlineAccessories(headlines) }
           }
           .fixedSize(horizontal: true, vertical: false)
           .offset(x: shellTarget.offsetX - shellLayout.offsetX)
@@ -72,7 +78,7 @@ struct IslandView: View {
         )
         .background {
           Color.black.overlay {
-            if showsMusicAnimation && !placesMusicAtBottom {
+            if showsMusicAnimation && !placesMusicAtBottom && !placesMusicBelowIsland {
               IslandAudioWaveBackground(style: musicStyle) { state.musicMeter.levels }
                 .transition(.opacity)
             }
@@ -82,7 +88,7 @@ struct IslandView: View {
         // Keep the complete detail body mounted at its final layout size.
         // Only the viewport height changes, so the visible edge travels from
         // the header downward instead of scaling the cards and text.
-        popupViewport
+        popupViewport(layout)
       }
       // 展开时根据内容自动宽度，收起时使用紧凑宽度
       .frame(width: shellLayout.width, alignment: .top)
@@ -130,6 +136,22 @@ struct IslandView: View {
           }
         }
       }
+      .overlay(alignment: .bottom) {
+        if showsMusicAnimation && placesMusicBelowIsland {
+          GeometryReader { shell in
+            let edge = islandShape.edgeInsets(for: shell.size.height)
+            IslandAudioWaveBackground(style: musicStyle) {
+              musicStyle == .reflectedBars ? state.musicMeter.levels : state.musicMeter.smoothedLevels
+            }
+              .frame(height: state.headlineHeight)
+              .padding(.horizontal, edge.shoulder + edge.bottom)
+              .offset(y: shell.size.height)
+          }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+      }
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: showsMusicAnimation && placesMusicBelowIsland)
       .shadow(color: .black.opacity(state.popupRevealed ? 0.35 : 0), radius: 14, y: 8)
       .animation(popupRevealMotion, value: state.popupRevealed)
       Spacer(minLength: 0)
@@ -143,40 +165,23 @@ struct IslandView: View {
     .onAppear { updateShellLayout(shellTarget, animated: false) }
     .onChange(of: shellTarget) { _, layout in updateShellLayout(layout, animated: true) }
     .id(interfaceLanguage)
-
-  }
-  private var shellTarget: IslandShellLayout {
-    IslandShellLayout(
-      width: state.width(store.preferences),
-      offsetX: state.contentOffsetX(store.preferences),
-      expansion: state.shellExpanded ? 1 : 0)
-  }
-
-  private var shellLayout: IslandShellLayout {
-    IslandShellLayout(
-      width: displayedShellWidth ?? shellTarget.width,
-      offsetX: displayedShellOffsetX ?? shellTarget.offsetX,
-      expansion: displayedShellExpansion ?? shellTarget.expansion)
   }
 
   private func updateShellLayout(_ layout: IslandShellLayout, animated: Bool) {
-    let apply = {
-      displayedShellWidth = layout.width
-      displayedShellOffsetX = layout.offsetX
-      displayedShellExpansion = layout.expansion
-    }
     guard animated, !reduceMotion, !skipsShellTransition(to: layout) else {
       var transaction = Transaction()
       transaction.animation = nil
-      withTransaction(transaction) { apply() }
+      withTransaction(transaction) { displayedShellLayout = layout }
       return
     }
-    let isShrinking = displayedShellWidth.map { layout.width < $0 } ?? false
-    withAnimation(isShrinking ? IslandState.shellCollapseMotion : shellMotion) { apply() }
+    let isShrinking = displayedShellLayout.map { layout.width < $0.width } ?? false
+    withAnimation(isShrinking ? IslandState.shellCollapseMotion : shellMotion) {
+      displayedShellLayout = layout
+    }
   }
 
   private func skipsShellTransition(to layout: IslandShellLayout) -> Bool {
-    store.preferences.popupAnimation == .off && displayedShellExpansion != layout.expansion
+    store.preferences.popupAnimation == .off && displayedShellLayout?.expansion != layout.expansion
   }
 
   private var shellMotion: Animation {
@@ -194,27 +199,20 @@ struct IslandView: View {
     return state.popupRevealed ? popupMotion : IslandState.shellCollapseMotion
   }
 
-  private var headlineAccessories: some View {
-    HStack(spacing: 0) {
-      sparkleSlot
-    }
-    .allowsHitTesting(false)
-  }
-
-  private var sparkleSlot: some View {
+  private func headlineAccessories(_ headlines: IslandHeadlineLayout) -> some View {
     Color.clear
-      .frame(width: state.sparkleWidth(store.preferences), height: state.headlineHeight)
+      .frame(width: headlines.accessoryWidth, height: state.headlineHeight)
       .overlay {
-        if store.effectiveRefreshAnimation == .sparkle, store.refreshAnimationActive {
+        if headlines.accessoryWidth > 0 {
           IslandRefreshSparkle().frame(width: 8, height: 12)
-            .offset(x: store.preferences.islandHeadlinePlacement == .left ? 7 : -7)
+            .offset(x: headlines.placement == .left ? 7 : -7)
         }
       }
       .allowsHitTesting(false)
   }
 
-  private var popupViewport: some View {
-    let contentWidth = state.expandedIslandWidth(store.preferences)
+  private func popupViewport(_ layout: IslandState.Layout) -> some View {
+    let contentWidth = layout.expandedWidth
     let visibleHeight = state.popupRevealed ? state.popupHeight : 0
     return Color.clear
       // The clear viewport is the only vertically changing element. Its
@@ -222,7 +220,8 @@ struct IslandView: View {
       // moving lower edge.
       .frame(width: contentWidth, height: visibleHeight, alignment: .top)
       .overlay(alignment: .top) {
-        CodexBarPopupView(store: store, state: state)
+        CodexBarPopupView(
+          store: store, state: state, providers: layout.popupProviders, contentWidth: contentWidth)
           .frame(width: contentWidth, alignment: .top)
           .fixedSize(horizontal: false, vertical: true)
           // Do not inherit the shell's width/shape animation: the body must
@@ -235,14 +234,6 @@ struct IslandView: View {
       .animation(popupRevealMotion, value: state.popupRevealed)
   }
 
-  private var notchAttachment: IslandNotchAttachment {
-    IslandNotchAttachment(store.preferences.islandHeadlinePlacement)
-  }
-
-  private var islandShape: IslandShape {
-    IslandShape(expansionProgress: shellLayout.expansion, notchAttachment: notchAttachment)
-  }
-
 }
 
 private struct IslandShellLayout: Equatable {
@@ -252,126 +243,177 @@ private struct IslandShellLayout: Equatable {
 }
 
 struct IslandHeadlines: View {
-  @ObservedObject var store: AppStore
+  let store: AppStore
   var revealed: Bool
-  var items: ArraySlice<IslandHeadlineLayout.Item>
+  let side: IslandHeadlineLayout.Side
   var outerEdge: HorizontalEdge
   var expansion: CGFloat = 0
 
   var body: some View {
-    HStack(spacing: IslandHeadlineLayout.spacing) {
-      ForEach(items.indices, id: \.self) { index in
-        let item = items[index]
-        SideHeadline(
-          store: store, configuration: item.configuration, revealed: revealed,
-          leadingInset: item.leadingInset, trailingInset: item.trailingInset,
-          revealedLeadingContentInset: item.revealedLeadingInset,
-          revealedTrailingContentInset: item.revealedTrailingInset,
-          revealedAnchor: outerEdge == .trailing && index == items.endIndex - 1
-            ? .trailing : .leading)
-          .frame(
-            width: item.width + (items.count == 1 ? expansion : 0),
-            alignment: alignment)
-          .clipped()
+    let width = side.width + expansion
+    // Keep each provider at its natural size. Only the side that runs out of
+    // room scrolls, with the outer edge anchored throughout expansion.
+    ScrollView(.horizontal) {
+      HStack(spacing: IslandHeadlineLayout.spacing) {
+        ForEach(side.configurations, id: \.provider) { configuration in
+          SideHeadline(store: store, configuration: configuration, revealed: revealed)
+        }
       }
+      .fixedSize(horizontal: true, vertical: false)
+      .frame(minWidth: width - side.inset, alignment: alignment)
     }
-    .fixedSize(horizontal: true, vertical: false)
-    .padding(outerEdge == .leading ? .trailing : .leading, items.count > 1 ? expansion : 0)
+    .scrollIndicators(.hidden)
+    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    .defaultScrollAnchor(outerEdge == .leading ? .leading : .trailing)
+    .padding(outerEdge == .leading ? .leading : .trailing, side.inset)
+    .frame(width: width, height: IslandHeadlineMetrics.height)
   }
 
   private var alignment: Alignment { outerEdge == .leading ? .leading : .trailing }
+}
+
+private struct NativeQuotaLoading: View {
+  let style: ChartStyle
+  let tint: Color
+  private let highlight = Color(white: 170.0 / 255.0)
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 60)) { tick in
+      let time = tick.date.timeIntervalSinceReferenceDate
+      let phase = time.truncatingRemainder(dividingBy: 0.9) / 0.9
+      switch style {
+      case .ring:
+        Circle().inset(by: 1.5).trim(from: 0, to: 0.32)
+          .stroke(AngularGradient(colors: [tint, highlight, highlight], center: .center,
+                                  startAngle: .zero, endAngle: .degrees(116)),
+                  style: StrokeStyle(lineWidth: 3, lineCap: .round))
+          .rotationEffect(.degrees(360 * phase))
+      case .segments:
+        HStack(spacing: 2) {
+          ForEach(0..<10) { index in
+            let distance = abs(Double(index) - (phase * 13 - 2))
+            RoundedRectangle(cornerRadius: 2)
+              .fill(highlight.opacity(max(0, 1 - distance / 2)))
+          }
+        }
+      case .bar, .sparkline:
+        GeometryReader { proxy in
+          let width = proxy.size.width
+          LinearGradient(colors: [.clear, highlight.opacity(0.9), .clear],
+                         startPoint: .leading, endPoint: .trailing)
+            .frame(width: width * 0.58)
+            .offset(x: width * (phase * 1.58 - 0.58))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: style == .bar ? 3 : 1))
+        .frame(height: style == .bar ? 5 : 16)
+      case .number:
+        EmptyView()
+      }
+    }
+  }
 }
 
 struct SideHeadline: View {
   @ObservedObject var store: AppStore
   var configuration: SideConfiguration
   var revealed = false
-  var leadingInset: CGFloat = 0
-  var trailingInset: CGFloat = 0
-  var revealedLeadingContentInset: CGFloat = 0
-  var revealedTrailingContentInset: CGFloat = 0
-  var revealedAnchor: UnitPoint = .center
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let reading = store.readings[configuration.provider]
     let stale = reading?.stale(refreshMinutes: store.effectiveRefreshMinutes) ?? true
     let displayWindowIDs = configuration.displayWindowIDs(reading: reading)
-    // One container in both states: swapping ScrollView for a fixed-size view
-    // on collapse would pop the content while the shell width animates.
-    ScrollView(.horizontal) {
-      TimelineView(.periodic(from: .now, by: 60)) { timeline in
-        headlineContent(reading: reading, stale: stale, windowIDs: displayWindowIDs, now: timeline.date)
-          .padding(.leading, revealedLeadingContentInset)
-          .padding(.trailing, revealedTrailingContentInset)
-      }
+    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+      headlineContent(reading: reading, stale: stale, windowIDs: displayWindowIDs, now: timeline.date)
     }
-    .scrollIndicators(.hidden)
-    .defaultScrollAnchor(revealedAnchor)
-    // Insets stay outside the content so width measurement and rendering agree.
-    .padding(.leading, leadingInset)
-    .padding(.trailing, trailingInset)
-    .frame(height: 20)
+    .frame(height: IslandHeadlineMetrics.height)
     .help(
       "\(configuration.provider.name) · "
         + displayWindowIDs.map {
-          (reading?.window($0)).map { UserFacingText.quotaTitle($0.title) } ?? $0
+          if let balance = configuration.creditLabel(for: $0, reading: reading) {
+            return (configuration.provider == .copilot ? T("已用额度") : T("额度")) + " " + balance
+          }
+          return (reading?.window($0)).map { UserFacingText.quotaTitle($0.title) } ?? $0
         }.joined(separator: " / ") + (stale ? " · \(T("数据待更新"))" : ""))
   }
   private func headlineContent(
     reading: UsageReading?, stale: Bool, windowIDs: [String], now: Date
   ) -> some View {
-    HStack(spacing: 4) {
+    HStack(spacing: IslandHeadlineMetrics.itemSpacing) {
       if revealed && configuration.showIcon {
-        ProviderIcon(provider: configuration.provider, size: 13, color: providerColor)
+        ProviderIcon(provider: configuration.provider, size: IslandHeadlineMetrics.height, color: providerColor)
           .transition(.opacity)
       }
       if revealed && configuration.showName {
-        Text(configuration.provider == .antigravity ? "Anti" : configuration.provider.name)
-          .font(.system(size: 9)).lineLimit(1)
+        Text(configuration.provider.islandName)
+          .font(IslandHeadlineMetrics.font).lineLimit(1)
           .transition(.opacity)
       }
       ForEach(Array(windowIDs.enumerated()), id: \.element) { index, id in
         if index > 0 {
-          Text("|").font(.system(size: 12, weight: .semibold))
+          Text("|").font(.system(size: IslandHeadlineMetrics.fontSize, weight: .semibold))
             .foregroundStyle(providerColor)
         }
-        quota(reading?.window(id), id: id, canShowPace: reading?.error == nil, now: now)
-          .help(
-            (reading?.window(id)).map { UserFacingText.quotaTitle($0.title) }
-              ?? T("%@ · 暂无额度", id))
+        if let balance = configuration.creditLabel(for: id, reading: reading) {
+          let amount = configuration.provider == .copilot ? reading?.copilotCredits?.amount : reading?.credits
+          let scale = reading?.copilotCredits?.total ?? pow(10, ceil(log10(max(1000, amount ?? 0))))
+          let value = amount.map { min(100, max(0, $0 / max(1, scale) * 100)) }
+          quota(nil, id: id, canShowPace: false, now: now, credit: balance, gaugeValue: value)
+            .help((configuration.provider == .copilot ? T("已用额度") : T("额度")) + " " + balance
+              + " · " + T("刻度 %@", scale.formatted()))
+        } else {
+          quota(reading?.window(id), id: id, canShowPace: reading?.error == nil, now: now)
+            .help(
+              (reading?.window(id)).map { UserFacingText.quotaTitle($0.title) }
+                ?? T("%@ · 暂无额度", id))
+        }
       }
       if revealed && stale && !store.demoMode {
-        Circle().fill(.orange).frame(width: 3, height: 3)
+        Circle().fill(.orange)
+          .frame(width: IslandHeadlineMetrics.statusDotSize, height: IslandHeadlineMetrics.statusDotSize)
           .transition(.opacity)
       }
     }
     .fixedSize(horizontal: true, vertical: false)
     .opacity(stale && !store.demoMode ? 0.65 : 1)
   }
-  private func quota(_ window: QuotaWindow?, id: String, canShowPace: Bool, now: Date) -> some View {
+  private var animateRefresh: Bool {
+    !reduceMotion && store.effectiveRefreshAnimation == .native
+      && (store.animationPreviewActive || store.refreshingUsageProviders.contains(configuration.provider))
+  }
+
+  private func quota(_ window: QuotaWindow?, id: String, canShowPace: Bool, now: Date,
+                     credit: String? = nil, gaugeValue: Double? = nil) -> some View {
     let remaining = store.preferences.remaining
     let percent = window?.percent(remaining: remaining)
-    let styles = configuration.displayStyles(revealed: revealed, hasQuota: percent != nil)
+    let styles = configuration.displayStyles(for: id, revealed: revealed, hasQuota: percent != nil || credit != nil)
+    let animate = animateRefresh
     let quotaTint = lowQuotaTint(window)
     let tint = quotaTint ?? providerColor
     let paceMarker = quotaTint == nil ? deficitMarker(window, canShowPace: canShowPace, now: now) : nil
-    return HStack(alignment: .center, spacing: 4) {
+    return HStack(alignment: .center, spacing: IslandHeadlineMetrics.itemSpacing) {
       ForEach(styles) { style in
         if style == .number {
           DigitFlipText(
-            text: percent.map { String(format: "%.0f", $0) } ?? "—",
-            active: store.effectiveRefreshAnimation == .digitFlip && store.refreshAnimationActive,
+            text: credit ?? percent.map { String(format: "%.0f", $0) } ?? "—",
+            active: animate,
             color: tint,
             showsPercentSign: revealed && percent != nil,
             alertColor: paceMarker)
         } else {
           QuotaGauge(
-            value: percent, style: style,
+            value: gaugeValue ?? percent, style: style,
             color: tint,
             samples: style == .sparkline
               ? store.history(provider: configuration.provider, windowID: id) : [],
             remaining: remaining, compact: true, alertColor: paceMarker)
+          .overlay {
+            if animate {
+              NativeQuotaLoading(style: style, tint: tint)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+          }
         }
       }
     }

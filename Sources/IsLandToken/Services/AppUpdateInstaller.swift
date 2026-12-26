@@ -728,7 +728,7 @@ enum AppUpdateInstaller {
       "/usr/bin/open", arguments: ["-n", application.path], timeout: 30)
   }
 
-  private static func githubCLI() -> String? {
+  static func githubCLI() -> String? {
     ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first {
       FileManager.default.isExecutableFile(atPath: $0)
     }
@@ -851,36 +851,71 @@ enum AppUpdateInstaller {
     try? data.write(to: url, options: .atomic)
   }
 
+  /// Both the synchronous update helper and cancellable downloads use file-backed output.
+  private struct InstallerCommand {
+    let process = Process()
+    private let name: String
+    private let directory: URL
+    private let standardOutput: URL
+    private let standardError: URL
+    private let outputHandle: FileHandle
+    private let errorHandle: FileHandle
+
+    init(_ executable: String, arguments: [String]) throws {
+      let url = URL(fileURLWithPath: executable)
+      name = url.lastPathComponent
+      directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "islandtoken-command-\(UUID().uuidString)", isDirectory: true)
+      standardOutput = directory.appendingPathComponent("stdout")
+      standardError = directory.appendingPathComponent("stderr")
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+      do {
+        outputHandle = try Self.createOutput(at: standardOutput)
+        errorHandle = try Self.createOutput(at: standardError)
+      } catch {
+        try? FileManager.default.removeItem(at: directory)
+        throw error
+      }
+      process.executableURL = url
+      process.arguments = arguments
+      process.standardOutput = outputHandle
+      process.standardError = errorHandle
+      process.standardInput = FileHandle.nullDevice
+    }
+
+    private static func createOutput(at url: URL) throws -> FileHandle {
+      FileManager.default.createFile(
+        atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+      return try FileHandle(forWritingTo: url)
+    }
+
+    func cleanUp() {
+      try? outputHandle.close()
+      try? errorHandle.close()
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    var timeoutError: UpdateInstallationError { .message("执行 \(name) 超时。") }
+
+    func result() throws -> Data {
+      guard process.terminationStatus == 0 else {
+        let detail = ((try? String(contentsOf: standardError, encoding: .utf8)) ?? "")
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        throw UpdateInstallationError.message(
+          "\(name) 执行失败" + (detail.isEmpty ? "。" : "：\(detail)"))
+      }
+      return (try? Data(contentsOf: standardOutput)) ?? Data()
+    }
+  }
+
   private static func runProcess(
     _ executable: String, arguments: [String], timeout: TimeInterval
   ) throws -> Data {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "islandtoken-command-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: false,
-      attributes: [.posixPermissions: 0o700])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let standardOutput = directory.appendingPathComponent("stdout")
-    let standardError = directory.appendingPathComponent("stderr")
-    FileManager.default.createFile(
-      atPath: standardOutput.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    FileManager.default.createFile(
-      atPath: standardError.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    let outputHandle = try FileHandle(forWritingTo: standardOutput)
-    let errorHandle = try FileHandle(forWritingTo: standardError)
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = arguments
-    process.standardOutput = outputHandle
-    process.standardError = errorHandle
-    process.standardInput = FileHandle.nullDevice
-    do {
-      try process.run()
-    } catch {
-      try? outputHandle.close()
-      try? errorHandle.close()
-      throw error
-    }
+    let command = try InstallerCommand(executable, arguments: arguments)
+    defer { command.cleanUp() }
+    let process = command.process
+    try process.run()
     let deadline = Date().addingTimeInterval(timeout)
     while process.isRunning, Date() < deadline { usleep(100_000) }
     if process.isRunning {
@@ -888,56 +923,20 @@ enum AppUpdateInstaller {
       usleep(200_000)
       if process.isRunning { kill(process.processIdentifier, SIGKILL) }
       process.waitUntilExit()
-      try? outputHandle.close()
-      try? errorHandle.close()
-      throw UpdateInstallationError.message(
-        "执行 \(URL(fileURLWithPath: executable).lastPathComponent) 超时。")
+      throw command.timeoutError
     }
-    try? outputHandle.close()
-    try? errorHandle.close()
-    let output = (try? Data(contentsOf: standardOutput)) ?? Data()
-    guard process.terminationStatus == 0 else {
-      let detail = ((try? String(contentsOf: standardError, encoding: .utf8)) ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      throw UpdateInstallationError.message(
-        "\(URL(fileURLWithPath: executable).lastPathComponent) 执行失败"
-          + (detail.isEmpty ? "。" : "：\(detail)"))
-    }
-    return output
+    return try command.result()
   }
 
   private static func runCancellableProcess(
     _ executable: String, arguments: [String], timeout: TimeInterval
   ) async throws -> Data {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "islandtoken-command-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: false,
-      attributes: [.posixPermissions: 0o700])
-    defer { try? FileManager.default.removeItem(at: directory) }
-
-    let standardOutput = directory.appendingPathComponent("stdout")
-    let standardError = directory.appendingPathComponent("stderr")
-    FileManager.default.createFile(
-      atPath: standardOutput.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    FileManager.default.createFile(
-      atPath: standardError.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    let outputHandle = try FileHandle(forWritingTo: standardOutput)
-    let errorHandle = try FileHandle(forWritingTo: standardError)
-    defer {
-      try? outputHandle.close()
-      try? errorHandle.close()
-    }
-
+    let command = try InstallerCommand(executable, arguments: arguments)
+    defer { command.cleanUp() }
+    let process = command.process
     let processBox = CancellableProcessBox()
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
-      let process = Process()
-      process.executableURL = URL(fileURLWithPath: executable)
-      process.arguments = arguments
-      process.standardOutput = outputHandle
-      process.standardError = errorHandle
-      process.standardInput = FileHandle.nullDevice
       do {
         try process.run()
       } catch {
@@ -952,8 +951,7 @@ enum AppUpdateInstaller {
           try Task.checkCancellation()
           guard Date() < deadline else {
             stop(process)
-            throw UpdateInstallationError.message(
-              "执行 \(URL(fileURLWithPath: executable).lastPathComponent) 超时。")
+            throw command.timeoutError
           }
           try await Task.sleep(for: .milliseconds(100))
         }
@@ -963,17 +961,7 @@ enum AppUpdateInstaller {
         throw CancellationError()
       }
 
-      try? outputHandle.close()
-      try? errorHandle.close()
-      let output = (try? Data(contentsOf: standardOutput)) ?? Data()
-      guard process.terminationStatus == 0 else {
-        let detail = ((try? String(contentsOf: standardError, encoding: .utf8)) ?? "")
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        throw UpdateInstallationError.message(
-          "\(URL(fileURLWithPath: executable).lastPathComponent) 执行失败"
-            + (detail.isEmpty ? "。" : "：\(detail)"))
-      }
-      return output
+      return try command.result()
     } onCancel: {
       processBox.cancel()
     }

@@ -16,17 +16,20 @@ actor AgentActivityMonitor {
   }
 
   func observe(output: String, providers: [Provider], now: Date) -> Bool {
-    let names = providers.map { $0.rawValue.lowercased() }
+    let patterns = providers.map { provider in
+      let name = provider.rawValue.lowercased()
+      return (name: name, prefix: name + " ", bundle: "/\(name).app/")
+    }
     var current: [String: Double] = [:]
     for line in output.split(separator: "\n") {
       let fields = line.split(maxSplits: 2, whereSeparator: { $0.isWhitespace })
       guard fields.count == 3 else { continue }
-      let executable = String(fields[2]).lowercased()
-      let basename = URL(fileURLWithPath: executable).lastPathComponent
+      let executable = fields[2].lowercased()
+      let basename = (executable as NSString).lastPathComponent
       guard
-        names.contains(where: { name in
-          basename == name || basename.hasPrefix(name + " ")
-            || executable.contains("/" + name + ".app/")
+        patterns.contains(where: { pattern in
+          basename == pattern.name || basename.hasPrefix(pattern.prefix)
+            || executable.contains(pattern.bundle)
         })
       else { continue }
       let parts = fields[1].split(separator: ":").compactMap { Double($0) }
@@ -34,9 +37,7 @@ actor AgentActivityMonitor {
       let cpu = parts.reduce(0) { $0 * 60 + $1 }
       let key = String(fields[0]) + executable
       current[key] = cpu
-      if let old = previous[key], cpu - old >= 0.2 {
-        lastActivity = now
-      } else if previous[key] == nil {
+      if previous[key].map({ cpu - $0 >= 0.2 }) ?? true {
         lastActivity = now
       }
     }

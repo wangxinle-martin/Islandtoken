@@ -14,6 +14,7 @@ extension Provider {
   var color: Color {
     Color(hex: defaultColorHex)
   }
+  var islandName: String { self == .antigravity ? "Anti" : name }
 }
 extension Preferences {
   func providerColor(_ provider: Provider) -> Color { Color(hex: colorHex(for: provider)) }
@@ -50,59 +51,25 @@ extension Accent {
 /// Compact vector mark shared by every UI entry point that represents the
 /// Island. Its flared top shoulders and rounded lower body mirror the live
 /// Island surface instead of using the generic SF Symbols capsule.
-struct IslandIcon: Shape {
+struct IslandIcon: View {
+  static let image: NSImage = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+    .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
   static let menuBarImage: NSImage = {
-    let size = NSSize(width: 22, height: 14)
-    let image = NSImage(size: size)
-    image.lockFocus()
-    defer { image.unlockFocus() }
-    // SwiftUI's Path uses a top-left origin, while NSImage drawing is
-    // bottom-left based. Flip the context so this template matches the
-    // orientation of the other Island icons.
-    let context = NSGraphicsContext.current!.cgContext
-    context.saveGState()
-    context.translateBy(x: 0, y: size.height)
-    context.scaleBy(x: 1, y: -1)
-    defer { context.restoreGState() }
-    let path = NSBezierPath(cgPath: IslandIcon().path(in: CGRect(origin: .zero, size: size)).cgPath)
-    path.lineWidth = 1.6
-    path.lineJoinStyle = .round
-    path.lineCapStyle = .round
-    NSColor.black.setStroke()
-    path.stroke()
-    image.isTemplate = true
-    return image
+    let icon = image.copy() as! NSImage
+    icon.size = NSSize(width: 20, height: 20)
+    icon.isTemplate = false
+    return icon
   }()
 
-  func path(in rect: CGRect) -> Path {
-    let shoulderWidth = rect.width * 0.09
-    let shoulderHeight = rect.height * 0.14
-    let lowerRadius = rect.height * 0.29
-    let left = rect.minX + shoulderWidth
-    let right = rect.maxX - shoulderWidth
-    let lowerEdge = rect.maxY - lowerRadius
-    var path = Path()
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-    path.addCurve(
-      to: CGPoint(x: right, y: rect.minY + shoulderHeight),
-      control1: CGPoint(x: rect.maxX - shoulderWidth * 0.2, y: rect.minY),
-      control2: CGPoint(x: right, y: rect.minY + shoulderHeight * 0.55))
-    path.addLine(to: CGPoint(x: right, y: lowerEdge))
-    path.addQuadCurve(
-      to: CGPoint(x: right - lowerRadius, y: rect.maxY),
-      control: CGPoint(x: right, y: rect.maxY))
-    path.addLine(to: CGPoint(x: left + lowerRadius, y: rect.maxY))
-    path.addQuadCurve(
-      to: CGPoint(x: left, y: lowerEdge),
-      control: CGPoint(x: left, y: rect.maxY))
-    path.addLine(to: CGPoint(x: left, y: rect.minY + shoulderHeight))
-    path.addCurve(
-      to: CGPoint(x: rect.minX, y: rect.minY),
-      control1: CGPoint(x: left, y: rect.minY + shoulderHeight * 0.55),
-      control2: CGPoint(x: rect.minX + shoulderWidth * 0.2, y: rect.minY))
-    path.closeSubpath()
-    return path
+  let size: CGFloat
+
+  var body: some View {
+    Image(nsImage: Self.image)
+      .renderingMode(.original)
+      .resizable()
+      .scaledToFit()
+      .frame(width: size, height: size)
+      .accessibilityHidden(true)
   }
 }
 
@@ -110,15 +77,20 @@ struct ProviderIcon: View {
   let provider: Provider
   var size: CGFloat = 22
   var color: Color? = nil
-  private static let images: [Provider: NSImage] = Dictionary(
-    uniqueKeysWithValues: Provider.catalog.compactMap { provider in
-      guard let url = AppResourceBundle.bundle.url(
-        forResource: providerIconResource(provider), withExtension: "svg"),
-        let image = NSImage(contentsOf: url)
-      else { return nil }
-      image.isTemplate = true
-      return (provider, image)
-    })
+  private static var images: [String: NSImage] = [:]
+
+  private static func image(for provider: Provider) -> NSImage? {
+    let resource = providerIconResource(provider)
+    if let image = images[resource] { return image }
+    guard Provider.catalog.contains(provider),
+      let url = AppResourceBundle.bundle.url(forResource: resource, withExtension: "svg"),
+      let image = NSImage(contentsOf: url)
+    else { return nil }
+    image.isTemplate = true
+    images[resource] = image
+    return image
+  }
+
   private static func providerIconResource(_ provider: Provider) -> String {
     // Four catalog entries share another provider's template in CodexBar.
     switch provider {
@@ -131,7 +103,7 @@ struct ProviderIcon: View {
 
   var body: some View {
     Group {
-      if let image = Self.images[provider] {
+      if let image = Self.image(for: provider) {
         Image(nsImage: image).resizable().scaledToFit()
       } else {
         Image(systemName: "sparkle").resizable().scaledToFit()
@@ -156,7 +128,7 @@ struct QuotaGauge: View {
       switch style {
       case .ring:
         let lineWidth: CGFloat = compact ? 3 : 6
-        let size: CGFloat = compact ? 20 : 78
+        let size: CGFloat = compact ? IslandHeadlineMetrics.height : 78
         ZStack {
           Circle().strokeBorder(color.opacity(0.38), lineWidth: lineWidth)
           Circle().inset(by: lineWidth / 2).trim(from: 0, to: (value ?? 0) / 100).stroke(
@@ -191,7 +163,7 @@ struct QuotaGauge: View {
               }
             }
           }.frame(height: compact ? 5 : 7)
-        }.frame(width: compact ? 28 : 110)
+        }.frame(width: compact ? IslandHeadlineMetrics.barWidth : 110)
       case .segments:
         let filledSegments = (value ?? 0) / 10
         VStack(alignment: .leading, spacing: 10) {
@@ -206,28 +178,31 @@ struct QuotaGauge: View {
               RoundedRectangle(cornerRadius: 2).fill(
                 isLastFilled ? alertColor ?? segmentColor : segmentColor)
             }
-          }.frame(width: compact ? 36 : 110, height: compact ? 12 : 19)
+          }.frame(width: compact ? IslandHeadlineMetrics.segmentsWidth : 110, height: compact ? 12 : 19)
         }
       case .sparkline:
+        let width: CGFloat = compact ? IslandHeadlineMetrics.trendWidth : 110
         VStack(alignment: .leading, spacing: 6) {
           if !compact {
             Text(label).font(.system(size: 30, weight: .medium, design: .rounded)).monospacedDigit()
           }
           if samples.count > 1 {
+            let timeLabel = T("时间")
+            let quotaLabel = T("额度")
             Chart(samples) { sample in
+              let value = remaining ? 100 - sample.used : sample.used
               AreaMark(
-                x: .value(T("时间"), sample.date),
-                y: .value(T("额度"), remaining ? 100 - sample.used : sample.used)
+                x: .value(timeLabel, sample.date),
+                y: .value(quotaLabel, value)
               ).foregroundStyle(color.opacity(0.30))
               LineMark(
-                x: .value(T("时间"), sample.date),
-                y: .value(T("额度"), remaining ? 100 - sample.used : sample.used)
+                x: .value(timeLabel, sample.date),
+                y: .value(quotaLabel, value)
               ).foregroundStyle(color).interpolationMethod(.linear)
             }.chartPlotStyle { $0.background(color.opacity(0.14)) }.chartYScale(domain: 0...100)
-              .chartXAxis(.hidden).chartYAxis(.hidden).frame(
-                width: compact ? 30 : 110, height: compact ? 16 : 28)
+              .chartXAxis(.hidden).chartYAxis(.hidden).frame(width: width, height: compact ? 16 : 28)
           } else {
-            Rectangle().fill(color.opacity(0.2)).frame(width: compact ? 30 : 110, height: 1)
+            Rectangle().fill(color.opacity(0.2)).frame(width: width, height: 1)
             if !compact { Text(T("等待更多采样")).font(.caption2).foregroundStyle(.secondary) }
           }
         }
@@ -261,16 +236,7 @@ struct ResetLabel: View {
   }
   func text(now: Date) -> String {
     guard let reset = window?.resetsAt else { return T(window?.resetDescription ?? "未提供重置时间") }
-    if absolute {
-      let formatter = DateFormatter()
-      formatter.locale = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-        ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
-      formatter.calendar = Calendar(identifier: .gregorian)
-      formatter.timeZone = .current
-      formatter.dateFormat = UserDefaults.standard.string(forKey: "interfaceLanguage") == InterfaceLanguage.english.rawValue
-        ? "MMM d, HH:mm" : "'重置于 'MM月dd日 HH:mm"
-      return formatter.string(from: reset)
-    }
+    if absolute { return UserFacingText.resetTime(reset) }
     let seconds = reset.timeIntervalSince(now)
     if seconds <= 0 { return T("等待刷新重置状态") }
     let hours = Int(seconds / 3600)

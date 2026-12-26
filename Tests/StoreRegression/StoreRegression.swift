@@ -33,20 +33,42 @@ struct StoreRegression {
       let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       let cli = directory.appendingPathComponent("CodexBarCLI")
       let grant = directory.appendingPathComponent("grant")
+      let batch = directory.appendingPathComponent("batch")
+      let alibabaStarted = directory.appendingPathComponent("alibaba-started")
+      let qoderFinished = directory.appendingPathComponent("qoder-finished")
+      let observedAt = Int(Date().timeIntervalSince1970) - 10
       try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       defer { try? FileManager.default.removeItem(at: directory) }
       let script = """
         #!/bin/sh
         if [ "$*" = 'cookie refresh --provider qoder --allow-keychain-prompt --format json' ]; then
+          if [ -f "$(dirname "$0")/silent-failure" ]; then
+            echo '[{"provider":"qoder","status":"failed"}]'
+            exit 0
+          fi
           if [ -f "$(dirname "$0")/deny" ]; then
             echo '[{"provider":"qoder","status":"failed"}]'
             exit 1
           fi
           touch "$(dirname "$0")/grant"
           echo '[{"provider":"qoder","status":"refreshed"}]'
+        elif [ "$*" = 'usage --provider alibabatokenplan --format json' ]; then
+          touch "$(dirname "$0")/alibaba-started"
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            [ -f "$(dirname "$0")/qoder-finished" ] && exit 1
+            sleep 0.5
+          done
+          exit 2
         elif [ "$*" = 'usage --provider qoder --format json' ]; then
+          if [ -f "$(dirname "$0")/batch" ]; then
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              [ -f "$(dirname "$0")/alibaba-started" ] && break
+              sleep 0.5
+            done
+            [ -f "$(dirname "$0")/alibaba-started" ] || exit 2
+          fi
           if [ -f "$(dirname "$0")/grant" ]; then
-            echo '[{"provider":"qoder","source":"Edge / qoder.com.cn","usage":{"primary":{"usedPercent":25}}}]'
+            echo '[{"provider":"qoder","source":"Edge / qoder.com.cn","usage":{"updatedAt":\(observedAt),"primary":{"usedPercent":25},"secondary":{"usedPercent":55}}}]'
           else
             echo '[{"provider":"qoder","error":{"message":"Browser cookie access needs Keychain permission"}}]'
             exit 1
@@ -57,20 +79,81 @@ struct StoreRegression {
       try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
       let store = AppStore(defaults: MemoryDefaults(), directory: directory)
       store.preferences.cliPath = cli.path
+      precondition(store.browserStatus(.qoder) == "尚未验证")
       await store.refreshProvider(.qoder)
+      precondition(store.browserStatus(.qoder) == "需要授权")
       precondition(store.readings[.qoder]?.error == UsageParser.browserCookieKeychainError)
       precondition(!FileManager.default.fileExists(atPath: grant.path))
+      var sampleUpdates = 0
+      let sampleObserver = store.$samples.dropFirst().sink { _ in sampleUpdates += 1 }
       await store.refreshProvider(.qoder, authorizeBrowserCookies: true)
+      precondition(store.browserStatus(.qoder) == "浏览器授权流程完成，额度已刷新")
       precondition(store.readings[.qoder]?.error == nil)
       precondition(store.readings[.qoder]?.windows.first?.usedPercent == 25)
-      precondition(store.samples.contains { $0.provider == .qoder && $0.used == 25 })
+      precondition(store.samples.map(\.used) == [25, 55] && sampleUpdates == 1)
+      precondition(store.recentSamples(provider: .qoder, limit: 3).map(\.used) == [55, 25])
+      var activeProviders: [Set<Provider>] = []
+      let providerObserver = store.$refreshingUsageProviders.sink { providers in
+        activeProviders.append(providers)
+        if providers == [.alibabaTokenPlan] {
+          try! Data().write(to: qoderFinished)
+        }
+      }
+      // Qoder finishes first while the Alibaba collector remains in flight and then fails.
+      store.preferences.setIslandConfiguration(store.preferences.islandConfiguration(for: .qoder))
+      store.preferences.enabled = [.qoder, .alibabaTokenPlan]
+      try! Data().write(to: batch)
+      await store.refresh()
+      precondition(store.readings[.qoder]?.error == nil)
+      precondition(
+        activeProviders == [[], [.qoder, .alibabaTokenPlan], [.alibabaTokenPlan], []],
+        "Unexpected provider states: \(activeProviders)")
+      precondition(store.refreshingUsageProviders.isEmpty)
+      precondition(FileManager.default.fileExists(atPath: alibabaStarted.path))
+      precondition(store.readings[.alibabaTokenPlan]?.error != nil)
+      activeProviders.removeAll()
+      try! FileManager.default.removeItem(at: batch)
+      try! FileManager.default.removeItem(at: alibabaStarted)
+      await store.refreshProvider(.qoder)
+      precondition(activeProviders == [[.qoder], []])
+      precondition(!FileManager.default.fileExists(atPath: alibabaStarted.path))
+      providerObserver.cancel()
+      sampleObserver.cancel()
+      precondition(sampleUpdates == 1, "Repeated CLI data must not publish duplicate history")
+      let restored = AppStore(defaults: MemoryDefaults(), directory: directory)
+      precondition(restored.samples.map(\.id) == store.samples.map(\.id))
+      precondition(restored.history(provider: .qoder, windowID: "secondary").first?.used == 55)
+      print("PASS per-provider history batching, cached observations and persistence")
       try! Data().write(to: directory.appendingPathComponent("deny"))
       await store.refreshProvider(.qoder, authorizeBrowserCookies: true)
       precondition(store.readings[.qoder]?.error == UsageService.browserAuthorizationFailed)
       precondition(store.readings[.qoder]?.windows.first?.usedPercent == 25)
       precondition(store.authorizingBrowserProvider == nil)
+      precondition(store.browserStatus(.qoder) == UsageService.browserAuthorizationFailed)
+      try! Data().write(to: directory.appendingPathComponent("silent-failure"))
+      await store.refreshProvider(.qoder, authorizeBrowserCookies: true)
+      precondition(store.browserStatus(.qoder) == UsageService.browserAuthorizationFailed)
+      precondition(store.readings[.qoder]?.windows.first?.usedPercent == 25)
     }
     print("PASS Qoder explicit cookie authorization and quota retry")
+    for (status, message, expected) in [
+      ("failed", "No browser session cookie was refreshed. If Keychain access was declined", "WorkBuddy"),
+      ("failed", "Chrome cookie decryption was declined in Keychain", "钥匙串"),
+      ("blocked", "", "钥匙串"), ("skipped", "", "Cookie"),
+      ("failed", "The provider could not be reached", "网络"),
+    ] {
+      let result = try! JSONSerialization.data(withJSONObject: [
+        ["provider": "workbuddy", "status": status, "message": message + " private-marker"]
+      ])
+      do {
+        try UsageService.validateBrowserRefresh(result, provider: .workbuddy)
+        preconditionFailure("Invalid session accepted")
+      } catch {
+        precondition(error.localizedDescription.contains(expected))
+        precondition(!error.localizedDescription.contains("private-marker"))
+      }
+    }
+    print("PASS WorkBuddy browser session diagnostics")
     do {
       let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -163,7 +246,9 @@ struct StoreRegression {
       provider: .codex,
       windows: [QuotaWindow(id: "primary", title: "Live", usedPercent: 42, minutes: 300)],
       source: "live")
+    store.samples = [Sample(provider: .codex, windowID: "primary", date: Date(), used: 42)]
     for _ in 0..<10 {
+      precondition(store.history(provider: .codex, windowID: "primary").map(\.used) == [42])
       store.refreshing = true
       store.refreshingCost = true
       store.setDemo(true)
@@ -203,6 +288,7 @@ struct StoreRegression {
       store.setDemo(false)
       precondition(!store.demoMode && store.readings[.codex]?.source == "live")
       precondition(store.readings[.codex]?.windows.first?.usedPercent == 42)
+      precondition(store.recentSamples(provider: .codex, limit: 3).map(\.used) == [42])
     }
     let freshDefaults = MemoryDefaults()
     let freshDirectory = directory.appendingPathComponent("fresh")
@@ -228,6 +314,37 @@ struct StoreRegression {
     store.schedule(immediate: true)
     precondition(store.nextRefresh == nil && !store.refreshing)
     print("PASS adaptive interaction, fixed cadence, low power and manual scheduling")
+    do {
+      var side = store.preferences.islandConfiguration(for: .codex)
+      side.windowIDs = ["primary", "secondary", "codex-spark", SideConfiguration.codexCreditsID]
+      side.setStyles([.sparkline, .number], for: "codex-spark")
+      store.preferences.setIslandConfiguration(side)
+      store.setDemoPreset(.critical)
+      let writes = defaults.writes
+      let savedPreferences = store.preferences
+      let liveHistory = store.samples.map(\.id)
+
+      store.setDemo(true, data: .defaults)
+      precondition(store.demoMode && store.demoData == .defaults && store.demoTint == nil)
+      let preview = store.readings[.codex]!
+      precondition(preview.source == "默认数据" && preview.credits == 750)
+      precondition(preview.window("primary")?.remainingPercent == 75)
+      precondition(preview.window("secondary")?.remainingPercent == 50)
+      precondition(store.readings[.copilot]?.copilotCredits?.used == "250")
+      let trend = store.history(provider: .codex, windowID: "codex-spark")
+      precondition(trend.count == 36 && trend.last?.used == preview.window("codex-spark")?.usedPercent)
+      store.setDemo(true)
+      precondition(store.demoData == .preset && store.demoTint != nil)
+      precondition(store.readings[.codex]?.window("primary")?.remainingPercent == 3)
+      store.setDemo(true, data: .defaults)
+      precondition(store.history(provider: .codex, windowID: "codex-spark").map(\.used) == trend.map(\.used))
+      store.setDemo(false)
+      precondition(!store.demoMode && store.readings[.codex]?.source == "live")
+      precondition(store.samples.map(\.id) == liveHistory && store.nextRefresh == nil)
+      precondition(store.demoPreset == .critical && store.preferences == savedPreferences)
+      precondition(defaults.writes == writes)
+      print("PASS default and preset previews share one live snapshot and preserve settings")
+    }
     store.setDemo(true)  // Cancel the pending live schedule before exiting.
     print("PASS repeated demo/live switching while usage and cost refresh are busy")
     let historyStart = Date(timeIntervalSince1970: 1_700_000_000)
@@ -261,6 +378,20 @@ struct StoreRegression {
         && history.allSatisfy { $0.provider == .codex && $0.windowID == "history-target" },
       "History must return every matching sample in the time range, in chronological order")
     print("PASS history time filter preserves all matching samples in chronological order")
+    precondition(store.recentSamples(provider: .codex, limit: 3).map(\.used) == [399, 399, 398])
+    precondition(store.recentSamples(provider: .codex, limit: 1).first?.windowID == "unrelated")
+    precondition(store.recentSamples(provider: .codex, limit: 0).isEmpty)
+    let late = Sample(provider: .codex, windowID: "history-target", date: range.lowerBound, used: 88)
+    store.samples.append(late)
+    let sorted = store.history(provider: .codex, windowID: "history-target", in: range)
+    precondition(sorted.count == 201 && sorted.prefix(2).map(\.used) == [10, 88])
+    precondition(store.history(provider: .codex, windowID: "history-target").last?.used == 88)
+    precondition(store.recentSamples(provider: .codex, limit: 3).first?.used == 88)
+    store.samples = [history[1], history[0]]
+    precondition(store.history(provider: .codex, windowID: "history-target", in: range).map(\.used) == [10, 11])
+    precondition(store.history(provider: .codex, windowID: "history-target").map(\.used) == [11, 10])
+    precondition(store.recentSamples(provider: .codex, limit: 3).map(\.used) == [10, 11])
+    print("PASS late, tied and replaced samples invalidate every history view")
     let monitor = AgentActivityMonitor()
     let now = Date()
     let first = await monitor.observe(
@@ -303,6 +434,12 @@ struct StoreRegression {
     store.previewRefreshAnimation()
     precondition(store.animationPreviewID != previewID && store.refreshAnimationActive)
     precondition(!store.refreshing && store.readings.count == previewReadings.count)
+    let legacyAnimation = try! JSONDecoder().decode(
+      RefreshAnimationStyle.self, from: Data("\"数字翻页\"".utf8))
+    precondition(legacyAnimation == .native)
+    store.preferences.refreshAnimation = legacyAnimation
+    store.previewRefreshAnimation()
+    precondition(store.effectiveRefreshAnimation == .native && store.refreshAnimationActive)
     store.preferences.refreshAnimation = .none
     let offPreviewID = store.animationPreviewID
     store.previewRefreshAnimation()

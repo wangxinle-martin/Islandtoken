@@ -48,9 +48,14 @@ enum ProcessRunner {
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
       }
       var observedSize = 0
+      func outputSize() throws -> Int {
+        // URL resource values may be cached while the CLI is still writing.
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        return (attributes[.size] as? NSNumber)?.intValue ?? 0
+      }
       while process.isRunning {
         try Task.checkCancellation()
-        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let size = try outputSize()
         if Date() > deadline || size > 8_000_000 {
           process.terminate()
           do {
@@ -74,7 +79,7 @@ enum ProcessRunner {
       }
       // A fast process can exit before the polling loop observes its final output size.
       try Task.checkCancellation()
-      let finalSize = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      let finalSize = try outputSize()
       guard finalSize <= 8_000_000 else {
         throw UsageError.message("采集响应过大，请检查平台状态后重试。")
       }

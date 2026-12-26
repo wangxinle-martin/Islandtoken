@@ -11,9 +11,12 @@ BUILD_NUMBER="$(tr -d '[:space:]' < "$ROOT_DIR/BUILD_NUMBER")"
 [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid BUILD_NUMBER" >&2; exit 1; }
 case "$MODE" in run|--verify|--verify-popup|--demo|--build-only|--debug|--logs|--telemetry) ;; *) echo "usage: $0 [--build-only|--verify|--demo|--debug|--logs|--telemetry]" >&2; exit 2;; esac
 if [[ "$MODE" != "--build-only" ]]; then pkill -x "$APP_NAME" >/dev/null 2>&1 || true; fi
+# Packaged bundles are optimized; launch modes keep faster incremental debug builds.
+BUILD_CONFIGURATION=debug
+if [[ "$MODE" == "--build-only" ]]; then BUILD_CONFIGURATION=release; fi
 export CLANG_MODULE_CACHE_PATH="${TMPDIR:-/tmp}/islandtoken-clang-cache"
-swift build --disable-sandbox --cache-path "$ROOT_DIR/.build/cache"
-BIN_DIR="$(swift build --show-bin-path)"
+swift build -c "$BUILD_CONFIGURATION" --disable-sandbox --cache-path "$ROOT_DIR/.build/cache"
+BIN_DIR="$(swift build -c "$BUILD_CONFIGURATION" --show-bin-path)"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_DIR/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
@@ -52,6 +55,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+<key>IsLandTokenBuildConfiguration</key><string>$BUILD_CONFIGURATION</string>
 <key>NSAudioCaptureUsageDescription</key><string>IsLandToken analyzes system audio output to animate the Island waveform.</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><false/>
@@ -61,7 +65,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null
 case "$MODE" in
-    --build-only) echo "Built: $APP_BUNDLE" ;;
+    --build-only) echo "Built ($BUILD_CONFIGURATION): $APP_BUNDLE" ;;
     --demo) /usr/bin/open -n "$APP_BUNDLE" --args --demo ;;
     --debug) lldb -- "$APP_BUNDLE/Contents/MacOS/$APP_NAME" ;;
     --logs) /usr/bin/open -n "$APP_BUNDLE"; /usr/bin/log stream --info --style compact --predicate 'process == "IsLandToken"' ;;
