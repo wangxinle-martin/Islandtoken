@@ -69,13 +69,48 @@ struct UpdateNoticeView: View {
   @ObservedObject private var updater = AppUpdater.shared
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   let release: AppUpdater.Release
-  var dismiss: () -> Void
+  var remindLater: () -> Void
+
+  private var localizedNotes: String {
+    guard let raw = release.body?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return T("暂无更新说明。")
+    }
+    let isEnglish = interfaceLanguage == InterfaceLanguage.english.rawValue
+    let targetHeader = isEnglish ? "### English" : "### 中文"
+    let otherHeader = isEnglish ? "### 中文" : "### English"
+    if let startRange = raw.range(of: targetHeader) {
+      let after = raw[startRange.upperBound...]
+      let section: Substring
+      if let endRange = after.range(of: otherHeader) {
+        section = after[..<endRange.lowerBound]
+      } else {
+        section = after
+      }
+      let trimmed = section.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { return trimmed }
+    }
+    return raw
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: 14) {
       Text(T("发现新版本 %@", release.version)).font(.headline)
       Text(T("当前版本 %@，可自动下载、安装并重启应用。", AppUpdater.displayVersion))
         .font(.callout).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 6) {
+        Text(T("更新内容"))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        ScrollView {
+          Text(localizedNotes)
+            .font(.callout)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: 150)
+      }
+      .padding(10)
+      .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       if updater.installing {
         UpdateInstallationProgressView(message: updater.installMessage, progress: updater.installProgress)
       } else if let installMessage = updater.installMessage {
@@ -84,7 +119,7 @@ struct UpdateNoticeView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       HStack {
-        Button(T("稍后"), action: dismiss).disabled(updater.installing)
+        Button(T("稍候提醒"), action: remindLater).disabled(updater.installing)
         Spacer()
         Link(T("发布说明"), destination: release.html_url)
         if updater.installing {
@@ -102,8 +137,8 @@ struct UpdateNoticeView: View {
         }
       }
     }
-    .padding(24)
-    .frame(width: 400)
+    .padding(20)
+    .frame(width: 440)
     .id(interfaceLanguage)
   }
 }

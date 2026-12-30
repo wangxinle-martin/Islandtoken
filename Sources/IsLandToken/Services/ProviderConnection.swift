@@ -208,3 +208,27 @@ enum ProviderConnection {
     return current
   }
 }
+
+enum ConnectivityTarget: Sendable {
+  case baidu, google
+
+  private static let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForResource = 5
+    return URLSession(configuration: config)
+  }()
+
+  func reachable() async -> Bool {
+    let host = self == .baidu ? "www.baidu.com" : "www.google.com"
+    var request = URLRequest(url: URL(string: "https://\(host)/")!)
+    request.httpMethod = "HEAD"
+    // Even an HTTP error confirms connectivity if the target itself responded.
+    guard let (_, response) = try? await Self.session.data(for: request),
+      let http = response as? HTTPURLResponse
+    else { return false }
+    return http.url?.host == host && http.url?.scheme == "https"
+  }
+}

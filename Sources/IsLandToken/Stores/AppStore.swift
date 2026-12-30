@@ -43,7 +43,10 @@ final class AppStore: ObservableObject {
       guard corrected != storedPreferences else { return }
       let cadenceChanged = corrected.refreshMinutes != storedPreferences.refreshMinutes
         || corrected.lowPowerMode != storedPreferences.lowPowerMode
+      let networkChanged = corrected.checkBaidu != storedPreferences.checkBaidu
+        || corrected.checkGoogle != storedPreferences.checkGoogle
       storedPreferences = corrected
+      if networkChanged { checkConnectivity() }
       if let data = try? JSONEncoder().encode(corrected) {
         defaults.set(data, forKey: "preferences.v1")
       }
@@ -84,6 +87,8 @@ final class AppStore: ObservableObject {
     }
   }
   @Published var dashboardOpen = false
+  @Published private(set) var usingDefaultPreferences = false
+  private var savedPreferencesBeforeDefault: Preferences?
   @Published var costs: [Provider: CostReading] = [:]
   @Published var costErrors: [Provider: String] = [:]
   @Published private(set) var refreshingUsageProviders: Set<Provider> = []
@@ -154,7 +159,15 @@ final class AppStore: ObservableObject {
   }
   var effectiveRefreshMinutes: Int { automaticInterval ?? 30 }
   var refreshDescription: String {
-    automaticInterval.map { "\($0) 分钟" } ?? "仅手动"
+    guard let minutes = automaticInterval else { return "仅手动" }
+    if lowPower { return "低功耗 · \(minutes) 分钟" }
+    if cadence.isAdaptive && thermalPressure { return "过热降频 · \(minutes) 分钟" }
+    switch cadence {
+    case .agentAware: return "感知活动 · \(minutes) 分钟"
+    case .adaptive: return "自适应 · \(minutes) 分钟"
+    case .manual: return "仅手动"
+    default: return "定时 · \(minutes) 分钟"
+    }
   }
 
   func menuOpened() {
@@ -179,6 +192,14 @@ final class AppStore: ObservableObject {
   }
 
   private var dataGeneration = UUID()
+  @Published var previewFailures: Set<ConnectivityTarget> = []
+  var displayedFailures: Set<ConnectivityTarget> {
+    previewFailures.isEmpty ? unreachableTargets : previewFailures
+  }
+
+  @Published private(set) var unreachableTargets: Set<ConnectivityTarget> = []
+  private let connectivityProbe: @Sendable (ConnectivityTarget) async -> Bool
+  private(set) var connectivityTask: Task<Void, Never>?
   private var refreshTask: Task<Void, Never>?
   private var automaticRefreshTask: Task<Void, Never>?
   // Separate from UI flags: demo switching must not release an in-flight collector.
@@ -201,7 +222,11 @@ final class AppStore: ObservableObject {
   private var liveReadings: [Provider: UsageReading] = [:]
   private var liveSamples: [Sample] = []
 
-  init(defaults: UserDefaults = .standard, directory: URL? = nil) {
+  init(
+    defaults: UserDefaults = .standard, directory: URL? = nil,
+    connectivityProbe: @escaping @Sendable (ConnectivityTarget) async -> Bool = { await $0.reachable() }
+  ) {
+    self.connectivityProbe = connectivityProbe
     self.defaults = defaults
     demoPreset = defaults.string(forKey: "demoPreset").flatMap(DemoPreset.init(rawValue:)) ?? .full
     let storeDirectory =
@@ -210,10 +235,10 @@ final class AppStore: ObservableObject {
       .appendingPathComponent("IsLandToken")
     let saved = defaults.data(forKey: "preferences.v1")
     var prefs =
-      saved.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
-    if saved == nil, !FileManager.default.fileExists(atPath: storeDirectory.path) {
-      prefs.refreshMinutes = RefreshCadence.adaptive.rawValue
-    }
+      saved.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
+      ?? Self.loadDefaultPreferences(
+        defaults: defaults,
+        isFreshInstall: !FileManager.default.fileExists(atPath: storeDirectory.path))
     prefs.normalize()
     storedPreferences = prefs
     self.directory = storeDirectory
@@ -235,6 +260,59 @@ final class AppStore: ObservableObject {
       defaults.set(data, forKey: "preferences.v1")
     }
     schedule(immediate: true)
+  }
+
+  private static func loadDefaultPreferences(
+    defaults: UserDefaults, isFreshInstall: Bool
+  ) -> Preferences {
+    if let data = defaults.data(forKey: "preferences.default.v1"),
+      var custom = try? JSONDecoder().decode(Preferences.self, from: data)
+    {
+      custom.normalize()
+      return custom
+    }
+    if let url = Bundle.main.url(forResource: "default-preferences", withExtension: "json"),
+      let data = try? Data(contentsOf: url),
+      var bundled = try? JSONDecoder().decode(Preferences.self, from: data)
+    {
+      bundled.normalize()
+      return bundled
+    }
+    var prefs = Preferences()
+    if isFreshInstall {
+      prefs.refreshMinutes = RefreshCadence.adaptive.rawValue
+    }
+    prefs.normalize()
+    return prefs
+  }
+
+  func saveCurrentAsDefaultPreferences() {
+    var current = preferences
+    current.debugMenuEnabled = false
+    current.normalize()
+    if let data = try? JSONEncoder().encode(current) {
+      defaults.set(data, forKey: "preferences.default.v1")
+    }
+  }
+
+  func setUseDefaultPreferences(_ enabled: Bool) {
+    guard enabled != usingDefaultPreferences else { return }
+    usingDefaultPreferences = enabled
+    if enabled {
+      savedPreferencesBeforeDefault = preferences
+      var defaultPrefs = Self.loadDefaultPreferences(defaults: defaults, isFreshInstall: true)
+      defaultPrefs.debugMenuEnabled = true
+      preferences = defaultPrefs
+    } else if let previous = savedPreferencesBeforeDefault {
+      savedPreferencesBeforeDefault = nil
+      preferences = previous
+    }
+  }
+
+  func restoreDefaultPreferences() {
+    usingDefaultPreferences = false
+    savedPreferencesBeforeDefault = nil
+    preferences = Self.loadDefaultPreferences(defaults: defaults, isFreshInstall: true)
   }
   func schedule(immediate: Bool = false) {
     refreshTask?.cancel()
@@ -289,6 +367,31 @@ final class AppStore: ObservableObject {
     await refreshUsage([provider], authorizeBrowserCookies: authorizeBrowserCookies)
   }
 
+  func checkConnectivity() {
+    connectivityTask?.cancel()
+    var targets: Set<ConnectivityTarget> = []
+    if preferences.checkBaidu { targets.insert(.baidu) }
+    if preferences.checkGoogle { targets.insert(.google) }
+    unreachableTargets.formIntersection(targets)
+    guard !demoMode, !targets.isEmpty else { return }
+    let probe = connectivityProbe
+    connectivityTask = Task { [weak self] in
+      await withTaskGroup(of: (ConnectivityTarget, Bool).self) { group in
+        for target in targets {
+          group.addTask { (target, await probe(target)) }
+        }
+        for await (target, reachable) in group {
+          guard !Task.isCancelled, let self else { return }
+          if reachable {
+            self.unreachableTargets.remove(target)
+          } else {
+            self.unreachableTargets.insert(target)
+          }
+        }
+      }
+    }
+  }
+
   private func refreshUsage(_ providers: [Provider], authorizeBrowserCookies: Bool = false) async {
     guard !refreshing, !demoMode else { return }
     refreshing = true
@@ -304,6 +407,7 @@ final class AppStore: ObservableObject {
     guard await acquireCollection(generation: generation) else { return }
     defer { collectionBusy = false }
     let settings = preferences
+    checkConnectivity()
     refreshingUsageProviders = Set(providers)
     var observedSamples = Set(samples.lazy.map(ObservationKey.init))
     await withTaskGroup(of: UsageReading.self) { group in
@@ -515,6 +619,8 @@ final class AppStore: ObservableObject {
     if !demoMode {
       // Capture live data only once, even when switching between previews.
       dataGeneration = UUID()
+      connectivityTask?.cancel()
+      unreachableTargets = []
       refreshTask?.cancel()
       refreshTask = nil
       automaticRefreshTask?.cancel()

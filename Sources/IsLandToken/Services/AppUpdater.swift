@@ -8,9 +8,12 @@ final class AppUpdater: ObservableObject {
   static let shared = AppUpdater()
   static let repository = "wangxinle-martin/Islandtoken"
   nonisolated static let tagPrefix = "islandtoken-v"
+  static let isLocalBuild: Bool =
+    (Bundle.main.object(forInfoDictionaryKey: "IsLandTokenReleaseChannel") as? String) != "online"
   static let currentVersion =
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
   static let displayVersion: String = {
+    if isLocalBuild { return "\(currentVersion)(test)" }
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     guard let build, !build.isEmpty else { return currentVersion }
     return "\(currentVersion)(\(build))"

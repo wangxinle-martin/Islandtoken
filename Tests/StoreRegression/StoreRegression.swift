@@ -15,6 +15,55 @@ private final class MemoryDefaults: UserDefaults {
 @main
 struct StoreRegression {
   @MainActor static func main() async {
+    do {
+      actor Network {
+        var failures: Set<ConnectivityTarget> = []
+        var calls: Set<ConnectivityTarget> = []
+        func reset(_ failed: Set<ConnectivityTarget>) {
+          failures = failed
+          calls = []
+        }
+        func probe(_ target: ConnectivityTarget) -> Bool {
+          calls.insert(target)
+          return !failures.contains(target)
+        }
+      }
+      let network = Network()
+      let defaults = MemoryDefaults()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let store = AppStore(defaults: defaults, directory: directory) { await network.probe($0) }
+      for failed: Set<ConnectivityTarget> in [[], [.baidu], [.google], [.baidu, .google], []] {
+        await network.reset(failed)
+        store.checkConnectivity()
+        await store.connectivityTask?.value
+        precondition(store.unreachableTargets == failed)
+      }
+      await network.reset([.baidu, .google])
+      store.preferences.checkGoogle = false
+      await store.connectivityTask?.value
+      let calls = await network.calls
+      precondition(calls == [.baidu] && store.unreachableTargets == [.baidu])
+      store.preferences.checkBaidu = false
+      precondition(store.unreachableTargets.isEmpty)
+      let saved = AppStore(defaults: defaults, directory: directory).preferences
+      precondition(!saved.checkGoogle && !saved.checkBaidu)
+      store.preferences.checkGoogle = true
+      await store.connectivityTask?.value
+      precondition(store.unreachableTargets == [.google])
+      store.previewFailures = [.baidu]
+      precondition(store.displayedFailures == [.baidu])
+      store.previewFailures.insert(.google)
+      precondition(store.displayedFailures == [.baidu, .google])
+      store.previewFailures.remove(.baidu)
+      await network.reset([])
+      store.checkConnectivity()
+      await store.connectivityTask?.value
+      precondition(store.displayedFailures == [.google] && store.unreachableTargets.isEmpty)
+      store.previewFailures = []
+      precondition(store.displayedFailures.isEmpty)
+      print("PASS independent network previews and live recovery")
+      print("PASS connectivity failures, recovery and independent settings")
+    }
     func qoderPayload(source: String) -> Data {
       Data("""
         [{"provider":"qoder","source":"\(source)","usage":{"primary":{

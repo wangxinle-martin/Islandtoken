@@ -42,12 +42,13 @@ final class IslandState: ObservableObject {
     /// Screen-local, pixel-aligned edges of the physical camera housing.
     let notchLeft: CGFloat
     let notchRight: CGFloat
+    let notchHeight: CGFloat
     let topHeight: CGFloat
     let displayScale: CGFloat
   }
 
   @Published var screenMetrics = ScreenMetrics(
-    size: CGSize(width: 1440, height: 900), notchLeft: 670, notchRight: 770, topHeight: 30,
+    size: CGSize(width: 1440, height: 900), notchLeft: 670, notchRight: 770, notchHeight: 0, topHeight: 30,
     displayScale: 1)
   @Published var popupHeight: CGFloat = 360
   @Published var popupWidth: CGFloat = 580  // 弹窗内容宽度基线
@@ -165,7 +166,7 @@ struct IslandHeadlineLayout {
     let freeSpace: CGFloat
   }
 
-  static let spacing: CGFloat = 12
+  static let spacing: CGFloat = 7
   let placement: IslandSideVisibility?
   let accessoryWidth: CGFloat
   let leading: Side
@@ -748,7 +749,8 @@ final class IslandController {
         safeTop: safe, visibleDelta: screenFrame.maxY - screen.visibleFrame.maxY,
         statusBar: NSStatusBar.system.thickness))
     let metrics = IslandState.ScreenMetrics(
-      size: screenFrame.size, notchLeft: notchLeft, notchRight: notchRight, topHeight: topHeight,
+      size: screenFrame.size, notchLeft: notchLeft, notchRight: notchRight,
+      notchHeight: safe, topHeight: topHeight,
       displayScale: scale)
     if state.screenMetrics != metrics { state.screenMetrics = metrics }
     // The presentation flag tracks the pending open and the latest published

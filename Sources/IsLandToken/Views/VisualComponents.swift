@@ -55,10 +55,39 @@ struct IslandIcon: View {
   static let image: NSImage = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
     .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
   static let menuBarImage: NSImage = {
-    let icon = image.copy() as! NSImage
-    icon.size = NSSize(width: 20, height: 20)
-    icon.isTemplate = false
-    return icon
+    let size = NSSize(width: 22, height: 16)
+    let image = NSImage(size: size, flipped: false) { rect in
+      // Outer Island capsule silhouette (template monochrome, matching macOS menu bar icons).
+      let pillRect = NSRect(x: 1, y: 2.5, width: 20, height: 11)
+      let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5.5, yRadius: 5.5)
+      NSColor.labelColor.setFill()
+      pill.fill()
+
+      // Cut out left quota ring + right audio bars using clear blend mode so the
+      // menu bar template mask renders crisp negative-space details.
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current?.compositingOperation = .clear
+      NSColor.black.setStroke()
+      NSColor.black.setFill()
+
+      let ring = NSBezierPath(ovalIn: NSRect(x: 4.5, y: 5.0, width: 6.0, height: 6.0))
+      ring.lineWidth = 1.65
+      ring.stroke()
+
+      let barHeights: [CGFloat] = [3.6, 6.2, 4.4]
+      for (index, barHeight) in barHeights.enumerated() {
+        let x = 13.0 + CGFloat(index) * 2.2
+        let y = rect.midY - barHeight / 2
+        let bar = NSBezierPath(
+          roundedRect: NSRect(x: x, y: y, width: 1.35, height: barHeight),
+          xRadius: 0.675, yRadius: 0.675)
+        bar.fill()
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      return true
+    }
+    image.isTemplate = true
+    return image
   }()
 
   let size: CGFloat

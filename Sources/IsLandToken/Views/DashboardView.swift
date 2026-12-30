@@ -67,16 +67,31 @@ private enum SidebarProviders {
   }
 }
 
+extension Notification.Name {
+  static let selectSettingsPage = Notification.Name("IsLandToken.selectSettingsPage")
+}
+
 struct DashboardView: View {
   @ObservedObject var store: AppStore
   @ObservedObject var islandState: IslandState
   @AppStorage("interfaceLanguage") private var interfaceLanguage = InterfaceLanguage.chinese.rawValue
   @AppStorage("providerSortOrder") private var providerSortOrder = ProviderSortOrder.alphabetically.rawValue
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var selection: SidebarSelection = .page(.general)
+  @State private var selection: SidebarSelection
   @State private var providerSearch = ""
   @State private var previewExpanded = false
+  @State private var overviewCardHeight: CGFloat = 0
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
+  init(
+    store: AppStore,
+    islandState: IslandState,
+    initialSelection: SidebarSelection = .page(.general)
+  ) {
+    self.store = store
+    self.islandState = islandState
+    _selection = State(initialValue: initialSelection)
+  }
   var body: some View {
     VStack(spacing: 0) {
       ZStack(alignment: .top) {
@@ -93,13 +108,14 @@ struct DashboardView: View {
       settingsSplitView
     }
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: columnVisibility)
+    .onReceive(NotificationCenter.default.publisher(for: .selectSettingsPage)) { notification in
+      guard let page = notification.object as? SettingsPage else { return }
+      selection = .page(page)
+    }
     .frame(minWidth: 900, minHeight: 660)
     .toolbar {
-      ToolbarItemGroup(placement: .navigation) {
-        Rectangle()
-          .fill(Color.secondary.opacity(0.45))
-          .frame(width: 1, height: 32)
-
+      ToolbarItem(placement: .navigation) {
+        HStack(spacing: 14) {
         Button {
           let target: NavigationSplitViewVisibility =
             columnVisibility == .detailOnly ? .all : .detailOnly
@@ -186,6 +202,9 @@ struct DashboardView: View {
         .help(T(previewExpanded ? "收起预览区域" : "展开预览区域"))
         .accessibilityLabel(T("预览"))
         .accessibilityValue(T(previewExpanded ? "已显示" : "已隐藏"))
+        }
+        .padding(.horizontal, 12)
+        .fixedSize(horizontal: true, vertical: false)
       }
     }
     .toolbar(removing: .sidebarToggle)
@@ -226,7 +245,9 @@ struct DashboardView: View {
         List {
           let enabled = Set(store.preferences.enabled)
           let order = currentProviderSortOrder
-          ForEach(SettingsPage.allCases.filter { $0 != .debug || store.preferences.debugMenuEnabled }) { item in
+          ForEach(SettingsPage.allCases.filter {
+            $0 != .debug || (AppUpdater.isLocalBuild && store.preferences.debugMenuEnabled)
+          }) { item in
             sidebarButton(.page(item)) { pageRow(item) }
           }
           // Keep the provider controls in a normal list row so macOS does not add
@@ -374,29 +395,48 @@ struct DashboardView: View {
   }
   private var overview: some View {
     let preferences = store.preferences
+    let providers = preferences.providersToFetch
     let readings = store.readings
     let refreshing = store.refreshingUsageProviders
     let refreshMinutes = store.effectiveRefreshMinutes
-    return VStack(alignment: .leading, spacing: 22) {
+    let liveCount = providers.filter { provider in
+      guard let reading = readings[provider], reading.error == nil else { return false }
+      return !reading.stale(refreshMinutes: refreshMinutes)
+    }.count
+    let attentionCount = max(0, providers.count - liveCount)
+    return VStack(alignment: .leading, spacing: 16) {
+      OverviewSummaryBar(
+        totalCount: providers.count,
+        liveCount: liveCount,
+        attentionCount: attentionCount,
+        refreshText: UserFacingText.refreshDescription(store.refreshDescription)
+      )
       LazyVGrid(
         columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)],
         spacing: 14
       ) {
-        ForEach(preferences.providersToFetch) { provider in
+        ForEach(providers) { provider in
           let reading = readings[provider]
           ProviderCard(
             provider: provider, reading: reading, color: preferences.providerColor(provider),
             remaining: preferences.remaining, absoluteResetTime: preferences.absoluteResetTime,
             refreshing: refreshing.contains(provider),
-            stale: reading?.stale(refreshMinutes: refreshMinutes))
+            stale: reading?.stale(refreshMinutes: refreshMinutes),
+            minHeight: overviewCardHeight > 0 ? overviewCardHeight : nil,
+            onOpenDetail: { selection = .provider(provider) })
         }
       }
-      HStack(alignment: .top, spacing: 9) {
+      .onPreferenceChange(OverviewCardMaxHeightKey.self) { maxHeight in
+        guard maxHeight > 0, abs(overviewCardHeight - maxHeight) > 0.5 else { return }
+        overviewCardHeight = maxHeight
+      }
+      HStack(alignment: .top, spacing: 8) {
         Image(systemName: "info.circle").foregroundStyle(.secondary)
         Text(T("订阅平台通常提供额度百分比，不提供可用 Token 总数。这里按平台原始口径显示剩余额度；Token 消耗与费用可在各提供商详情中查看。")).font(
           .system(size: 11)
         ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
+      .padding(.top, 2)
     }
   }
 
@@ -539,6 +579,70 @@ struct IslandPreview: View {
   }
 }
 
+private struct OverviewSummaryBar: View {
+  let totalCount: Int
+  let liveCount: Int
+  let attentionCount: Int
+  let refreshText: String
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    HStack(spacing: 0) {
+      metric(title: T("已启用"), value: "\(totalCount)", dotColor: .accentColor)
+      Divider().frame(height: 26)
+      metric(title: T("实时在线"), value: "\(liveCount)", dotColor: .mint)
+      Divider().frame(height: 26)
+      metric(
+        title: T("待关注"),
+        value: "\(attentionCount)",
+        dotColor: attentionCount > 0 ? .orange : .secondary.opacity(0.4))
+      Divider().frame(height: 26)
+      metric(title: T("刷新"), value: refreshText, dotColor: nil)
+    }
+    .padding(.vertical, 10)
+    .padding(.horizontal, 8)
+    .background {
+      shape.fill(.regularMaterial)
+    }
+    .overlay {
+      shape.strokeBorder(
+        LinearGradient(
+          colors: colorScheme == .dark
+            ? [Color.white.opacity(0.20), Color.white.opacity(0.06)]
+            : [Color.white.opacity(0.75), Color.black.opacity(0.08)],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing),
+        lineWidth: 0.85)
+    }
+  }
+
+  private func metric(title: String, value: String, dotColor: Color?) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 5) {
+        if let dotColor {
+          Circle().fill(dotColor).frame(width: 6, height: 6)
+        }
+        Text(title).font(.caption2).foregroundStyle(.secondary)
+      }
+      Text(value)
+        .font(.system(size: 13, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 12)
+  }
+}
+
+private struct OverviewCardMaxHeightKey: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = max(value, nextValue())
+  }
+}
+
 struct ProviderCard: View {
   let provider: Provider
   let reading: UsageReading?
@@ -547,63 +651,177 @@ struct ProviderCard: View {
   let absoluteResetTime: Bool
   let refreshing: Bool
   let stale: Bool?
+  var minHeight: CGFloat? = nil
+  var onOpenDetail: (() -> Void)? = nil
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var hovering = false
+
+  private var statusInfo: (text: String, tint: Color) {
+    if refreshing { return (T("同步中"), .accentColor) }
+    if reading?.error != nil { return (T("待更新"), .orange) }
+    if stale == false { return (T("实时"), .mint) }
+    return (T("待更新"), .orange)
+  }
 
   var body: some View {
-    Surface {
-      VStack(alignment: .leading, spacing: 17) {
-        HStack {
-          ProviderIcon(provider: provider, size: 26, color: color)
-          Text(provider.name).font(.system(size: 14, weight: .semibold))
-          Spacer()
-          StatusDot(good: stale == false)
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    let status = statusInfo
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(color.opacity(colorScheme == .dark ? 0.18 : 0.13))
+          ProviderIcon(provider: provider, size: 20, color: color)
         }
-        if let windows = reading?.windows, !windows.isEmpty {
+        .frame(width: 32, height: 32)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(provider.name)
+            .font(.system(size: 14, weight: .semibold))
+            .lineLimit(1)
+          if let subtitle = reading?.plan ?? reading?.displayAccount, !subtitle.isEmpty {
+            Text(subtitle)
+              .font(.system(size: 10))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 6)
+        HStack(spacing: 5) {
+          Circle().fill(status.tint).frame(width: 6, height: 6)
+          Text(status.text).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(.primary.opacity(0.05), in: Capsule())
+        if onOpenDetail != nil {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+        }
+      }
+
+      if let windows = reading?.windows, !windows.isEmpty {
+        VStack(alignment: .leading, spacing: 10) {
           ForEach(windows.prefix(3)) { window in
             let percent = window.percent(remaining: remaining)
-            VStack(alignment: .leading, spacing: 7) {
+            let clamped = min(100, max(0, percent ?? 0))
+            VStack(alignment: .leading, spacing: 5) {
               HStack(alignment: .firstTextBaseline) {
                 Text(UserFacingText.quotaTitle(window.title))
-                  .font(.system(size: 11)).foregroundStyle(.secondary)
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
                 Spacer()
                 Text(percent.map { String(format: "%.0f%%", $0) } ?? "—")
-                  .font(.system(size: 22, weight: .medium, design: .rounded)).monospacedDigit()
+                  .font(.system(size: 17, weight: .semibold, design: .rounded))
+                  .monospacedDigit()
               }
               GeometryReader { geometry in
-                Capsule().fill(color.opacity(0.38)).overlay(alignment: .leading) {
-                  Capsule().fill(color).frame(width: geometry.size.width * (percent ?? 0) / 100)
-                }
-              }.frame(height: 4)
+                Capsule()
+                  .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                  .overlay(alignment: .leading) {
+                    Capsule()
+                      .fill(
+                        LinearGradient(
+                          colors: [color.opacity(0.85), color],
+                          startPoint: .leading,
+                          endPoint: .trailing))
+                      .frame(width: max(clamped > 0 ? 6 : 0, geometry.size.width * clamped / 100))
+                  }
+              }
+              .frame(height: 6)
               ResetLabel(window: window, absolute: absoluteResetTime)
             }
           }
-        } else if reading?.prepaidBalance == nil && reading?.credits == nil && reading?.copilotCredits == nil {
-          Text("—").font(.system(size: 36, weight: .light)).foregroundStyle(.secondary)
+        }
+      } else if reading?.prepaidBalance == nil && reading?.credits == nil && reading?.copilotCredits == nil {
+        HStack(spacing: 8) {
+          Text("—").font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
           Text(T(refreshing ? "正在读取平台额度…" : "等待连接"))
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        if let error = reading?.error {
-          Text(UserFacingText.value(error)).font(.system(size: 10)).foregroundStyle(.orange).fixedSize(
-            horizontal: false, vertical: true)
-        } else if stale == true {
-          Text(T("上次缓存 · 等待同步")).font(.system(size: 10)).foregroundStyle(.orange)
-        }
-        if let credits = reading?.copilotCredits { CopilotCreditsRow(credits: credits) }
-        if let credits = reading?.credits {
-          Text(T("可用积分 %@", credits.formatted())).font(.system(size: 10)).foregroundStyle(.secondary)
-        }
-        if let balance = reading?.prepaidBalance {
-          LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
-            .font(.system(size: 11))
-        }
+        .padding(.vertical, 6)
+      }
+
+      if let credits = reading?.copilotCredits {
+        CopilotCreditsRow(credits: credits)
+          .font(.system(size: 12))
+      }
+      if let credits = reading?.credits {
         HStack {
-          Text(reading.map { UserFacingText.source($0.source) } ?? T("尚未同步")).lineLimit(1)
+          Text(T("可用积分")).font(.system(size: 11)).foregroundStyle(.secondary)
           Spacer()
-          if let reading, !reading.windows.isEmpty || reading.prepaidBalance != nil || reading.credits != nil {
-            Text(UserFacingText.time(reading.updatedAt))
-          }
-        }.font(.system(size: 8)).foregroundStyle(.tertiary)
-      }.frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
+          Text(credits.formatted()).font(.system(size: 12, weight: .medium)).monospacedDigit()
+        }
+      }
+      if let balance = reading?.prepaidBalance {
+        LabeledContent(T("预付余额"), value: balance.amount.formatted(.currency(code: balance.currencyCode)))
+          .font(.system(size: 11))
+      }
+      if let error = reading?.error {
+        Text(UserFacingText.value(error))
+          .font(.system(size: 10))
+          .foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+      } else if stale == true {
+        Text(T("上次缓存 · 等待同步"))
+          .font(.system(size: 10))
+          .foregroundStyle(.orange)
+      }
+
+      Spacer(minLength: 0)
+      Divider().opacity(0.6)
+      HStack {
+        Text(reading.map { UserFacingText.source($0.source) } ?? T("尚未同步"))
+          .lineLimit(1)
+        Spacer()
+        if let reading, !reading.windows.isEmpty || reading.prepaidBalance != nil || reading.credits != nil || reading.copilotCredits != nil {
+          Text(UserFacingText.time(reading.updatedAt)).monospacedDigit()
+        }
+      }
+      .font(.system(size: 10))
+      .foregroundStyle(.secondary)
     }
+    .padding(14)
+    .background {
+      GeometryReader { proxy in
+        Color.clear.preference(key: OverviewCardMaxHeightKey.self, value: ceil(proxy.size.height))
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+    .background {
+      shape
+        .fill(.regularMaterial)
+        .overlay {
+          shape.fill(
+            LinearGradient(
+              colors: [
+                color.opacity(colorScheme == .dark ? 0.11 : 0.08),
+                Color.clear,
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing))
+        }
+    }
+    .overlay {
+      shape.strokeBorder(
+        LinearGradient(
+          colors: hovering
+            ? [color.opacity(0.55), color.opacity(0.18)]
+            : (colorScheme == .dark
+              ? [Color.white.opacity(0.20), Color.white.opacity(0.06)]
+              : [Color.white.opacity(0.78), Color.black.opacity(0.09)]),
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing),
+        lineWidth: hovering ? 1.1 : 0.85)
+    }
+    .shadow(
+      color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
+      radius: hovering ? 10 : 6, y: hovering ? 4 : 2)
+    .contentShape(shape)
+    .onHover { hovering = $0 }
+    .onTapGesture { onOpenDetail?() }
+    .settingsPointingHand()
     .contextMenu { ProviderBrowserButton(provider: provider, menuItem: true) }
   }
 }

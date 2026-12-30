@@ -1,6 +1,23 @@
 import IslandCore
 import SwiftUI
 
+/// Visible lengths on either side of the camera housing, in screen points.
+struct IslandNetworkEdge {
+  let left: CGFloat
+  let right: CGFloat
+
+  init(width: CGFloat, centerX: CGFloat, notch: ClosedRange<CGFloat>?) {
+    let origin = centerX - width / 2
+    if let notch, notch.upperBound > origin, notch.lowerBound < origin + width {
+      left = max(0, notch.lowerBound - origin)
+      right = max(0, origin + width - notch.upperBound)
+    } else {
+      left = width / 2
+      right = width / 2
+    }
+  }
+}
+
 /// Which outer Island edge joins the physical Mac camera housing.
 /// A joined edge remains straight so it visually meets the hardware notch.
 enum IslandNotchAttachment: Equatable {
@@ -112,7 +129,7 @@ struct IslandLowerEdge: Shape {
 
 enum IslandHeadlineMetrics {
   static let height: CGFloat = 20
-  static let itemSpacing: CGFloat = 4
+  static let itemSpacing: CGFloat = 3
   static let barWidth: CGFloat = 28
   static let segmentsWidth: CGFloat = 36
   static let trendWidth: CGFloat = 30
@@ -383,17 +400,23 @@ struct IslandRefreshEffects: View {
           }
           let tick = Int(t * 8)
           for i in 0..<columns {
-            let p = (t * (0.65 + Double(i % 5) * 0.08) + Double(i) * 0.37).truncatingRemainder(
-              dividingBy: 1)
-            let x = CGFloat(i) * 18 + 9
+            let speed = 0.48 + Self.randomUnit(i, 1.9) * 0.46
+            let phase = Self.randomUnit(i, 3.3)
+            let travel = t * speed + phase
+            let cycle = floor(travel)
+            let p = travel - cycle
+            let x = CGFloat(Self.randomUnit(i, 5.7 + cycle * 11.3) * Double(max(1, w - 12)) + 6)
+            let digitSeed = Int(Self.randomUnit(i, 7.1 + cycle * 5.9) * 100)
             for j in 0..<4 {
               let y = CGFloat(p) * (h + 45) - CGFloat(j * 11)
-              let value = (tick + i * 7 + j) % 2
+              let value = (tick + digitSeed + j * 3) & 1
               context.draw(digits[j][value], at: CGPoint(x: x, y: y))
             }
           }
         case .bloom:
           drawBlooms(context, size: size, time: t.truncatingRemainder(dividingBy: bloomPeriod))
+        case .snow:
+          drawSnow(context, size: size, time: t)
         default: break
         }
       }
@@ -441,6 +464,55 @@ struct IslandRefreshEffects: View {
       context.fill(center, with: .color(Color(red: 1, green: 0.92, blue: 0.75).opacity(opacity * 0.72)))
     }
   }
+
+  private static func randomUnit(_ index: Int, _ salt: Double) -> Double {
+    let raw = sin(Double(index + 1) * 127.1 + salt * 311.7) * 43758.5453123
+    return raw - floor(raw)
+  }
+
+  private func drawSnow(_ context: GraphicsContext, size: CGSize, time: Double) {
+    let w = size.width
+    let h = size.height
+    guard w > 0, h > 0 else { return }
+    let flakeCount = max(18, Int(w / 14))
+    let span = h + 12
+
+    for i in 0..<flakeCount {
+      let speed = 0.22 + Self.randomUnit(i, 1.3) * 0.30
+      let phase = Self.randomUnit(i, 2.7)
+      let travel = time * speed + phase
+      let cycle = floor(travel)
+      let progress = travel - cycle
+      let baseX = Self.randomUnit(i, 4.1 + cycle * 13.7) * Double(w)
+      let swayAmp = 2.0 + Self.randomUnit(i, 5.9) * 5.0
+      let swayFreq = 0.9 + Self.randomUnit(i, 7.3) * 1.4
+      let swayPhase = Self.randomUnit(i, 8.9) * .pi * 2
+      let x = CGFloat(baseX + sin(time * swayFreq + swayPhase) * swayAmp)
+      let y = CGFloat(progress) * span - 6
+      let edgeFade = min(1, progress / 0.14, (1 - progress) / 0.18)
+      let depthAlpha = 0.35 + Self.randomUnit(i, 10.1) * 0.45
+      let alpha = max(0, edgeFade * depthAlpha)
+      let radius = CGFloat(0.9 + Self.randomUnit(i, 11.7) * 1.3)
+      let color = Color(red: 0.92, green: 0.96, blue: 1).opacity(alpha)
+
+      if Self.randomUnit(i, 13.3) < 0.22 {
+        let arm = radius * 1.55
+        var star = Path()
+        for spoke in 0..<3 {
+          let angle = CGFloat(spoke) * .pi / 3 + CGFloat(time * 0.5 + swayPhase)
+          let dx = cos(angle) * arm
+          let dy = sin(angle) * arm
+          star.move(to: CGPoint(x: x - dx, y: y - dy))
+          star.addLine(to: CGPoint(x: x + dx, y: y + dy))
+        }
+        context.stroke(star, with: .color(color), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+      } else {
+        let dot = Path(ellipseIn: CGRect(
+          x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+        context.fill(dot, with: .color(color))
+      }
+    }
+  }
 }
 
 struct MusicWaveLevels {
@@ -452,6 +524,7 @@ struct MusicWaveLevels {
 
 struct IslandAudioWaveBackground: View {
   let style: MusicWaveStyle
+  var reflectedColors: [Color] = []
   let audioLevels: () -> MusicWaveLevels?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.displayScale) private var displayScale
@@ -573,11 +646,21 @@ struct IslandAudioWaveBackground: View {
             path.addLine(to: CGPoint(x: x + halfLength, y: topY))
           }
           let bottomFade = min(1, strength / 0.14)
-          let opacity = 0.52 * bottomFade * (1 - 0.65 * height / maxHeight)
-          context.stroke(segment, with: .color(.white.opacity(opacity)), lineWidth: 1.25)
+          if isReflected {
+            let color = reflectedColor(at: x, totalWidth: size.width, band: band)
+            let opacity = 0.82 * bottomFade * (1 - 0.55 * height / maxHeight)
+            context.stroke(
+              segment,
+              with: .color(color.opacity(opacity)),
+              style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+          } else {
+            let opacity = 0.52 * bottomFade * (1 - 0.65 * height / maxHeight)
+            context.stroke(segment, with: .color(.white.opacity(opacity)), lineWidth: 1.25)
+          }
         } else if style == .reflectedBars {
           let bottomFade = min(1, strength / 0.14)
-          let baseColor = Color.white.opacity((0.22 + strength * 0.30) * bottomFade)
+          let color = reflectedColor(at: x, totalWidth: size.width, band: band)
+          let baseColor = color.opacity((0.46 + strength * 0.42) * bottomFade)
           let shading = GraphicsContext.Shading.linearGradient(
             Gradient(colors: [baseColor, .clear]),
             startPoint: CGPoint(x: x, y: 0), endPoint: CGPoint(x: x, y: height))
@@ -593,6 +676,37 @@ struct IslandAudioWaveBackground: View {
         }
       }
     }
+  }
+
+  private func reflectedColor(at x: CGFloat, totalWidth: CGFloat, band: Int) -> Color {
+    let palette: [Color] = reflectedColors.isEmpty
+      ? [
+        Color(red: 0.16, green: 0.84, blue: 0.72),
+        Color(red: 0.20, green: 0.70, blue: 0.98),
+        Color(red: 0.60, green: 0.46, blue: 0.98),
+      ]
+      : reflectedColors
+    guard palette.count > 1, totalWidth > 0 else {
+      return palette.first ?? Color(red: 0.20, green: 0.70, blue: 0.98)
+    }
+    let ratio = min(1, max(0, x / totalWidth))
+    let scaled = ratio * CGFloat(palette.count - 1)
+    let lower = min(palette.count - 1, Int(floor(scaled)))
+    let upper = min(palette.count - 1, lower + 1)
+    let rawT = scaled - CGFloat(lower)
+    let t = rawT * rawT * (3 - 2 * rawT)
+    return Self.blend(palette[lower], palette[upper], fraction: t)
+  }
+
+  private static func blend(_ a: Color, _ b: Color, fraction t: CGFloat) -> Color {
+    guard
+      let c1 = NSColor(a).usingColorSpace(.sRGB),
+      let c2 = NSColor(b).usingColorSpace(.sRGB)
+    else { return t < 0.5 ? a : b }
+    let r = c1.redComponent + (c2.redComponent - c1.redComponent) * t
+    let g = c1.greenComponent + (c2.greenComponent - c1.greenComponent) * t
+    let bVal = c1.blueComponent + (c2.blueComponent - c1.blueComponent) * t
+    return Color(red: Double(r), green: Double(g), blue: Double(bVal))
   }
 
   private func renderPolyline(

@@ -76,7 +76,11 @@ struct CodexBarPopupView: View {
             await store.refreshCosts()
           }
         }
-        PopupAction(title: T("关于"), symbol: "info.circle") { NSApp.orderFrontStandardAboutPanel(nil) }
+        PopupAction(title: T("关于"), symbol: "info.circle", usesNativeMouseTracking: true) {
+          RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { AppDelegate.shared?.showDashboard(selecting: .about) }
+          }
+        }
         PopupAction(title: T("退出"), symbol: "xmark.rectangle") { NSApp.terminate(nil) }
       }
       .padding(.horizontal, UsageMenuCardLayout.horizontalPadding)
@@ -88,7 +92,16 @@ struct CodexBarPopupView: View {
     // Match the expanded island width so the outer values of both columns stay visible.
     .frame(width: contentWidth, alignment: .top)
     .fixedSize(horizontal: false, vertical: true)
-    .background(.regularMaterial)
+    .background {
+      LinearGradient(
+        colors: [
+          Color.white.opacity(0.14),
+          Color.clear,
+          Color.white.opacity(0.05),
+        ],
+        startPoint: .top,
+        endPoint: .bottom)
+    }
     .onGeometryChange(for: CGSize.self) { geometry in
       geometry.size
     } action: { size in
@@ -363,7 +376,17 @@ private struct PopupOverviewSection: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
-    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .strokeBorder(
+          LinearGradient(
+            colors: [Color.white.opacity(0.38), Color.primary.opacity(0.08)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing),
+          lineWidth: 0.75)
+        .allowsHitTesting(false)
+    }
   }
 
   private func summary(_ title: String, _ value: String) -> some View {

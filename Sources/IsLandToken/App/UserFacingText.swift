@@ -128,6 +128,21 @@ enum UserFacingText {
     {
       return T("自适应 · 空闲 · %@ 分钟", minutes)
     }
+    if let minutes = minutesArgument(after: "低功耗 · ", suffix: " 分钟", in: description) {
+      return T("低功耗 · %@ 分钟", minutes)
+    }
+    if let minutes = minutesArgument(after: "过热降频 · ", suffix: " 分钟", in: description) {
+      return T("过热降频 · %@ 分钟", minutes)
+    }
+    if let minutes = minutesArgument(after: "感知活动 · ", suffix: " 分钟", in: description) {
+      return T("感知活动 · %@ 分钟", minutes)
+    }
+    if let minutes = minutesArgument(after: "自适应 · ", suffix: " 分钟", in: description) {
+      return T("自适应 · %@ 分钟", minutes)
+    }
+    if let minutes = minutesArgument(after: "定时 · ", suffix: " 分钟", in: description) {
+      return T("定时 · %@ 分钟", minutes)
+    }
     if let minutes = minutesArgument(after: "", suffix: " 分钟", in: description) {
       return T("%@ 分钟", minutes)
     }

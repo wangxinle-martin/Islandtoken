@@ -3,6 +3,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 export CLANG_MODULE_CACHE_PATH="${TMPDIR:-/tmp}/islandtoken-clang-cache"
+SWIFT_BUILD_ARGS=(--disable-sandbox --cache-path "$ROOT_DIR/.build/cache")
+if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLineTools" ]]; then
+    if [[ -z "${SDKROOT:-}" && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+        export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+    fi
+    SWIFT_BUILD_ARGS+=(--build-system native)
+fi
 python3 script/check_localization.py
 if [[ "$(xcode-select -p)" == *CommandLineTools* ]]; then
     mkdir -p .build/portable-tests
@@ -13,8 +20,8 @@ else
 fi
 
 # Exercise the actual ObservableObject and SwiftUI-style key-path writebacks without launching a GUI.
-swift build --disable-sandbox --cache-path "$ROOT_DIR/.build/cache"
-BIN_DIR="$(swift build --show-bin-path)"
+swift build "${SWIFT_BUILD_ARGS[@]}"
+BIN_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 mkdir -p .build/portable-tests
 swiftc -parse-as-library -I "$BIN_DIR/Modules" \
     "$BIN_DIR/IslandCore.build/"*.swift.o \

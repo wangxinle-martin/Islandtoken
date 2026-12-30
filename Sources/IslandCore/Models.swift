@@ -270,6 +270,7 @@ public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, 
   case waves = "能量波纹"
   case rain = "数据雨"
   case bloom = "花开"
+  case snow = "下雪"
   public init(from decoder: Decoder) throws {
     let container = try decoder.singleValueContainer()
     let value = try container.decode(String.self)
@@ -284,6 +285,12 @@ public enum RefreshAnimationStyle: String, CaseIterable, Codable, Identifiable, 
       self = style
     }
   }
+  public var id: String { rawValue }
+}
+public enum AppAppearance: String, CaseIterable, Codable, Identifiable, Sendable {
+  case system = "跟随系统"
+  case light = "日间"
+  case dark = "夜间"
   public var id: String { rawValue }
 }
 public enum MusicWaveStyle: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -556,6 +563,8 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var islandSideVisibility: IslandSideVisibility = .both
   private var islandLayout: IslandProviderLayout?
   public var refreshMinutes = 5
+  public var checkBaidu = true
+  public var checkGoogle = true
   public var refreshOnOpen = false
   public var lowPowerMode: RefreshLowPowerMode = .off
   public var sideWidth: Double = 124
@@ -586,6 +595,7 @@ public struct Preferences: Codable, Equatable, Sendable {
   public var refreshMeteor = true
   public var refreshAnimation: RefreshAnimationStyle = .random
   public var popupAnimation: PopupAnimationStyle = .pop
+  public var appearance: AppAppearance = .system
   public var musicWaveStyle: MusicWaveStyle = .off
   public var providerColors: [String: String] = [:]
   private var popupCardOverrides: [String: Bool] = [:]
@@ -596,8 +606,8 @@ public struct Preferences: Codable, Equatable, Sendable {
     case refreshMinutes, sideWidth, screenID, verticalOffset, horizontalOffset, alerts, warningPercent,
       criticalPercent, cliPath, notifications, celebrateReset, absoluteResetTime,
       refreshDigitFlip, refreshMeteor, refreshAnimation, providerColors,
-      musicWaveStyle, popupCardOverrides, refreshOnOpen, lowPowerMode
-    case notificationTiming, notifyLowQuota, notifyQuotaReset, notificationSound, popupAnimation
+      musicWaveStyle, popupCardOverrides, refreshOnOpen, lowPowerMode, checkBaidu, checkGoogle
+    case notificationTiming, notifyLowQuota, notifyQuotaReset, notificationSound, popupAnimation, appearance
     case notifyUpcomingCodexReset, notifyCodexResetCreditExpiry
     case notifyLoginExpiry, notifySessionDepletion, notifyPace, notificationScreenText,
       sessionNotificationThresholds, weeklyNotificationThresholds, resetCelebration
@@ -622,6 +632,8 @@ public struct Preferences: Codable, Equatable, Sendable {
       ?? islandSideVisibility
     islandLayout = try c.decodeIfPresent(IslandProviderLayout.self, forKey: .islandLayout)
     refreshMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? refreshMinutes
+    checkBaidu = try c.decodeIfPresent(Bool.self, forKey: .checkBaidu) ?? checkBaidu
+    checkGoogle = try c.decodeIfPresent(Bool.self, forKey: .checkGoogle) ?? checkGoogle
     refreshOnOpen = try c.decodeIfPresent(Bool.self, forKey: .refreshOnOpen) ?? refreshOnOpen
     lowPowerMode = (try? c.decodeIfPresent(RefreshLowPowerMode.self, forKey: .lowPowerMode)) ?? lowPowerMode
     sideWidth = try c.decodeIfPresent(Double.self, forKey: .sideWidth) ?? sideWidth
@@ -666,6 +678,8 @@ public struct Preferences: Codable, Equatable, Sendable {
       try c.decodeIfPresent(RefreshAnimationStyle.self, forKey: .refreshAnimation)
       ?? (refreshDigitFlip ? .native : refreshMeteor ? .meteor : .sparkle)
     providerColors = try c.decodeIfPresent([String: String].self, forKey: .providerColors) ?? providerColors
+    appearance =
+      (try? c.decodeIfPresent(AppAppearance.self, forKey: .appearance)) ?? appearance
     popupCardOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .popupCardOverrides) ?? [:]
     let legacyMusic = try decoder.container(keyedBy: LegacyMusicKeys.self)
     let wasEnabled = try legacyMusic.decodeIfPresent(Bool.self, forKey: .musicWaveEnabled)

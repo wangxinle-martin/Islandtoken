@@ -5,6 +5,17 @@ import SwiftUI
 @main
 struct PopupRegression {
   static func main() {
+    let notch: ClosedRange<CGFloat> = 620...780
+    let shifted = IslandNetworkEdge(width: 500, centerX: 730, notch: notch)
+    precondition(shifted.left == 140 && shifted.right == 200)
+    let attached = IslandNetworkEdge(width: 260, centerX: 650, notch: notch)
+    precondition(attached.left == 100 && attached.right == 0)
+    let clear = IslandNetworkEdge(width: 500, centerX: 730, notch: nil)
+    precondition(clear.left == 250 && clear.right == 250)
+    let covered = IslandNetworkEdge(width: 80, centerX: 700, notch: notch)
+    precondition(covered.left == 0 && covered.right == 0)
+    print("PASS network gradients exclude the camera housing")
+
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let window = QuotaWindow(
       id: "weekly", title: "Weekly", usedPercent: 75, minutes: 10080,

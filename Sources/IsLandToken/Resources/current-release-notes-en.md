@@ -1,3 +1,4 @@
-- Sync CodexBar CLI 0.88.3 with 120 providers (adding Google AI Ultra, Higgsfield, Lumo, Meshy icons and metadata) and refresh the app and menu bar icons.
-- Tighten vertical spacing in the expanded Island popup, show up to 6 recent local samples, and scale popup width with the number of Island providers.
-- Refine Settings window interactions, the in-app update installer flow, and release-only DMG packaging checks.
+- Add Light, Dark, and System appearance modes with native macOS 26 Liquid Glass windows, capsule toolbar, and a redesigned equal-height Usage overview while keeping the Island pure black.
+- Add a randomized Snow refresh animation, randomize Data Rain drops, refine the native ring refresh motion, and blend reflected audio bars/lines smoothly across Island provider colors.
+- Switch the menu bar icon to a monochrome macOS template silhouette, remove the duplicate Settings menu item, add About, show the active refresh mode in the popup, and route popup About to Settings.
+- Show release notes and a 1-hour Remind Later action in the update prompt; add Baidu/Google connectivity indicators, provider default color reset, and Restore Default Configuration in General settings.

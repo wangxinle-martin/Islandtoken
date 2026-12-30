@@ -628,6 +628,14 @@ private struct ProviderColorControl: View {
       .frame(width: 42)
       .settingsPointingHand()
       .help(T("设置提供商强调色"))
+      Button(T("默认")) {
+        update(color: provider.defaultColorHex)
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .disabled(store.preferences.colorHex(for: provider) == provider.defaultColorHex)
+      .settingsPointingHand()
+      .help(T("恢复提供商默认配色"))
     }
     .onAppear { draft = store.preferences.colorHex(for: provider) }
     .onChange(of: provider) { _, newProvider in
@@ -666,6 +674,7 @@ struct GeneralSettingsView: View {
   // Keep the untranslated key in state so changing the interface language can
   // re-render a message that was produced before the switch.
   @State private var loginMessageKey: String?
+  @State private var confirmRestoreDefault = false
   var body: some View {
     VStack(spacing: 20) {
       SettingsSection(title: T("界面语言")) {
@@ -676,6 +685,17 @@ struct GeneralSettingsView: View {
             }
           }
         }
+      }
+      SettingsSection(title: T("外观皮肤")) {
+        LazyVGrid(columns: settingsTileColumns, spacing: 6) {
+          ForEach(AppAppearance.allCases) { appearance in
+            TileChoice(selection: $store.preferences.appearance, value: appearance) {
+              Text(T(appearance.rawValue))
+            }
+          }
+        }
+        Text(T("切换设置窗口与弹窗的日间、夜间或跟随系统外观，灵动岛始终保持黑色。"))
+          .font(.caption).foregroundStyle(.secondary)
       }
       SettingsSection(title: T("启动与入口")) {
         Toggle(T("登录时启动"), isOn: Binding(get: { loginEnabled }, set: setLogin))
@@ -690,6 +710,13 @@ struct GeneralSettingsView: View {
           .disabled(!store.preferences.isIslandVisible)
       }
       RefreshSettingsView(store: store)
+      SettingsSection(title: T("网络测试")) {
+        Toggle(T("检测百度"), isOn: $store.preferences.checkBaidu)
+        Divider()
+        Toggle(T("检测谷歌"), isOn: $store.preferences.checkGoogle)
+        Text(T("刷新额度时检测网络。灵动岛顶部的红线从中间向外渐隐，左半段表示百度不通，右半段表示谷歌不通。"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
       SettingsSection(title: T("额度提醒")) {
         Toggle(T("低额度时改变显示样式的颜色"), isOn: $store.preferences.alerts)
         Divider()
@@ -701,7 +728,28 @@ struct GeneralSettingsView: View {
           range: 1...50, resetValue: 5, percentage: true)
 
       }
+      SettingsSection(title: T("重置")) {
+        HStack {
+          Text(T("将所有设置恢复为默认配置，不会清除已保存的历史记录与账号登录状态。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Spacer(minLength: 12)
+          Button(T("恢复默认配置"), role: .destructive) {
+            confirmRestoreDefault = true
+          }
+          .buttonStyle(.bordered)
+          .settingsPointingHand()
+        }
+      }
     }.font(.system(size: 12))
+      .alert(T("恢复默认配置"), isPresented: $confirmRestoreDefault) {
+        Button(T("取消"), role: .cancel) {}
+        Button(T("确认恢复"), role: .destructive) {
+          store.restoreDefaultPreferences()
+        }
+      } message: {
+        Text(T("确定要将所有设置恢复为默认配置吗？"))
+      }
       .task {
         guard !loginStatusLoaded else { return }
         // This XPC request must not run in a view initializer or on the UI thread.
@@ -883,6 +931,7 @@ struct DebugSettingsView: View {
   @ObservedObject var store: AppStore
   @State private var sendingPreview = false
   @State private var previewStatus: String?
+  @State private var defaultConfigStatus: String?
 
   @MainActor
   private func previewNotification() async {
@@ -919,11 +968,39 @@ struct DebugSettingsView: View {
           }
           .disabled(sendingPreview)
           .settingsPointingHand()
+          Button(T("打开更新提示页面")) { AppDelegate.shared?.previewUpdateNotice() }
+            .settingsPointingHand()
         }
         .buttonStyle(.bordered)
         if let previewStatus {
           Text(previewStatus).font(.caption).foregroundStyle(.secondary)
         }
+      }
+      SettingsSection(title: T("默认配置")) {
+        Toggle(T("配置默认配置"), isOn: Binding(
+          get: { store.usingDefaultPreferences },
+          set: { store.setUseDefaultPreferences($0) }))
+        Divider()
+        HStack(spacing: 12) {
+          Button(T("保存默认配置")) {
+            store.saveCurrentAsDefaultPreferences()
+            defaultConfigStatus = T("已保存为默认配置。")
+          }
+          .buttonStyle(.bordered)
+          .settingsPointingHand()
+          if let defaultConfigStatus {
+            Text(defaultConfigStatus).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Text(T("开启时加载默认配置；点击「保存默认配置」可将当前配置保存为默认配置，软件首次安装时会自动加载。"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      SettingsSection(title: T("网络测试预览")) {
+        Toggle(T("百度不通（顶部左半段）"), isOn: previewBinding(.baidu))
+        Divider()
+        Toggle(T("谷歌不通（顶部右半段）"), isOn: previewBinding(.google))
+        Text(T("可同时开启。关闭两项或离开调试页后恢复实际检测状态。"))
+          .font(.caption).foregroundStyle(.secondary)
       }
       SettingsSection(title: T("演示预览")) {
         Toggle(T("使用默认数据预览样式"), isOn: Binding(
@@ -943,6 +1020,19 @@ struct DebugSettingsView: View {
         .disabled(store.demoData == .defaults)
       }
     }
+    .onDisappear { store.previewFailures = [] }
+  }
+
+  private func previewBinding(_ target: ConnectivityTarget) -> Binding<Bool> {
+    Binding(
+      get: { store.previewFailures.contains(target) },
+      set: { enabled in
+        if enabled {
+          store.previewFailures.insert(target)
+        } else {
+          store.previewFailures.remove(target)
+        }
+      })
   }
 }
 
@@ -968,6 +1058,13 @@ struct AboutSettingsView: View {
         .padding(.vertical, 5)
       }
       UpdateSettingsView()
+      SettingsSection(title: T("当前版本更新内容")) {
+        Text(AboutResources.releaseNotes(for: interfaceLanguage))
+          .font(.callout)
+          .textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
       SettingsSection(title: T("链接")) {
         VStack(spacing: 10) {
           projectLink("GitHub", icon: "chevron.left.forwardslash.chevron.right", url: projectURL)
@@ -978,20 +1075,15 @@ struct AboutSettingsView: View {
             url: URL(string: "https://github.com/steipete/CodexBar/blob/v0.88.3/LICENSE")!)
         }
       }
-      SettingsSection(title: T("当前版本更新内容")) {
-        Text(AboutResources.releaseNotes(for: interfaceLanguage))
-          .font(.callout)
-          .textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      SettingsSection(title: T("调试")) {
-        Toggle(T("显示调试菜单"), isOn: Binding(
-          get: { store.preferences.debugMenuEnabled },
-          set: { enabled in
-            store.preferences.debugMenuEnabled = enabled
-            if !enabled, store.demoMode { store.setDemo(false) }
-          }))
+      if AppUpdater.isLocalBuild {
+        SettingsSection(title: T("调试")) {
+          Toggle(T("显示调试菜单"), isOn: Binding(
+            get: { store.preferences.debugMenuEnabled },
+            set: { enabled in
+              store.preferences.debugMenuEnabled = enabled
+              if !enabled, store.demoMode { store.setDemo(false) }
+            }))
+        }
       }
     }
     .font(.system(size: 12))
@@ -1107,10 +1199,14 @@ private struct SettingsChoiceTile<Content: View>: View {
   let selected: Bool
   let action: () -> Void
   @ViewBuilder var content: () -> Content
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
+    let accent = Color(nsColor: .controlAccentColor)
     Button(action: action) {
-      content().choiceTileAppearance(selected: selected, tint: .accentColor)
+      content().choiceTileAppearance(
+        selected: selected, tint: accent, isEnabled: isEnabled, colorScheme: colorScheme)
     }
     .buttonStyle(.plain)
     .settingsPointingHand()
@@ -1119,19 +1215,34 @@ private struct SettingsChoiceTile<Content: View>: View {
 }
 
 private extension View {
-  func choiceTileAppearance(selected: Bool, tint: Color) -> some View {
-    multilineTextAlignment(.center)
+  func choiceTileAppearance(
+    selected: Bool, tint: Color, isEnabled: Bool = true, colorScheme: ColorScheme = .dark
+  ) -> some View {
+    let background: Color =
+      selected ? tint.opacity(0.22) : Color.primary.opacity(isEnabled ? 0.04 : 0.025)
+    let borderColors: [Color] =
+      selected
+      ? [tint.opacity(0.85), tint.opacity(0.45)]
+      : [Color.white.opacity(colorScheme == .light ? 0.45 : 0.24), Color.primary.opacity(0.08)]
+    return multilineTextAlignment(.center)
       // Side settings use a smaller surrounding text style for their helper
       // copy. Keep every selectable tile at the shared Settings control size.
-      .font(.system(size: 12))
+      .font(.system(size: 12, weight: selected ? .medium : .regular))
+      .foregroundStyle(selected ? Color.primary : Color.primary)
       .frame(maxWidth: .infinity, minHeight: 30)
       .padding(5)
       .background(
-        selected ? tint.opacity(0.18) : Color.primary.opacity(0.05),
-        in: RoundedRectangle(cornerRadius: 7)
+        background,
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
       )
       .overlay(
-        RoundedRectangle(cornerRadius: 7).stroke(selected ? tint : .clear)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(
+            LinearGradient(
+              colors: borderColors,
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing),
+            lineWidth: selected ? 1 : 0.65)
       )
   }
 }
@@ -1140,7 +1251,10 @@ private extension View {
 struct SettingsSection<Content: View>: View {
   let title: String
   @ViewBuilder var content: () -> Content
+  @Environment(\.colorScheme) private var colorScheme
+
   var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     VStack(alignment: .leading, spacing: 8) {
       Text(title).font(.headline)
         .accessibilityAddTraits(.isHeader)
@@ -1151,11 +1265,35 @@ struct SettingsSection<Content: View>: View {
       .font(.system(size: 13))
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(12)
-      .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+      .background {
+        shape
+          .fill(.regularMaterial)
+          .overlay {
+            shape.fill(
+              LinearGradient(
+                colors: [
+                  Color.white.opacity(colorScheme == .dark ? 0.08 : 0.42),
+                  Color.clear,
+                ],
+                startPoint: .top,
+                endPoint: .bottom))
+          }
+      }
       .overlay {
-        RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08))
+        shape
+          .strokeBorder(
+            LinearGradient(
+              colors: colorScheme == .dark
+                ? [Color.white.opacity(0.22), Color.white.opacity(0.06)]
+                : [Color.white.opacity(0.75), Color.black.opacity(0.09)],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing),
+            lineWidth: 0.85)
           .allowsHitTesting(false)
       }
+      .shadow(
+        color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.05),
+        radius: 6, y: 2)
     }
   }
 }

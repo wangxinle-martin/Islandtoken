@@ -32,7 +32,6 @@ struct IsLandTokenApp: App {
     MenuBarExtra(isInserted: $store.preferences.showMenuBarIcon) {
       let sides = store.preferences.visibleIslandSides
       Group {
-        Button(T("打开设置")) { delegate.showDashboard() }.keyboardShortcut("o")
         Button(T("展开 / 收起灵动岛")) { delegate.island?.toggleExpanded() }
           .disabled(sides.isEmpty)
         Button(T(store.refreshing ? "正在同步…" : "立即刷新")) {
@@ -51,15 +50,16 @@ struct IsLandTokenApp: App {
         Toggle(T("显示灵动岛"), isOn: $store.preferences.showIsland)
           .disabled(sides.isEmpty)
         Button(T("设置…")) { delegate.showDashboard() }.keyboardShortcut(",")
+        Button(T("关于")) { delegate.showDashboard(selecting: .about) }
         Button(T("退出 IsLandToken")) { NSApp.terminate(nil) }.keyboardShortcut("q")
       }
       .id(interfaceLanguage)
     } label: {
       Image(nsImage: IslandIcon.menuBarImage)
-        .renderingMode(.original)
+        .renderingMode(.template)
         .resizable()
         .scaledToFit()
-        .frame(width: 20, height: 20)
+        .frame(width: 22, height: 16)
         .accessibilityLabel("IsLandToken")
     }
     .commands {
@@ -205,7 +205,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
   private var notificationBannerPanel: NSPanel?
   private var notificationBannerDismissal: Task<Void, Never>?
   private var updateSubscription: AnyCancellable?
+  private var appearanceSubscription: AnyCancellable?
+  private var appliedAppearance: AppAppearance?
   private var updateWindow: NSWindow?
+  private var updateRemindTask: Task<Void, Never>?
   private var notifiedVersions: Set<String> = []
   private var dashboardPresentationPending = false
   private var dashboardPresentationGeneration = 0
@@ -224,6 +227,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     NSApp.setActivationPolicy(.regular)
     NSApp.applicationIconImage = IslandIcon.image
     let store = AppStore.shared
+    applyAppearance(store.preferences.appearance)
+    appearanceSubscription = store.objectWillChange
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self, weak store] _ in
+        guard let self, let store else { return }
+        self.applyAppearance(store.preferences.appearance)
+      }
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { notification in
@@ -380,23 +390,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         preferences.providerColor(preferences.right.provider),
       ])
   }
+  func previewUpdateNotice() {
+    let release = AppUpdater.shared.available ?? AppUpdater.Release(
+      tag_name: AppUpdater.tagPrefix + "9.9.9",
+      html_url: URL(string: "https://github.com/\(AppUpdater.repository)/releases")!,
+      body: """
+      ### 中文
+
+      - 预览更新内容展示区域，支持中英文自动匹配与滚动查看。
+      - 点击「稍候提醒」后将在 1 小时后再次弹出更新提示。
+
+      ### English
+
+      - Preview of the release notes area with automatic Chinese/English matching and scrolling.
+      - Clicking Remind in 1 Hour schedules the update prompt again after 1 hour.
+      """,
+      draft: false,
+      prerelease: false,
+      assets: [])
+    presentUpdateNotice(release)
+  }
+
   private func showUpdateNotice(_ release: AppUpdater.Release) {
     guard notifiedVersions.insert(release.version).inserted else { return }
+    presentUpdateNotice(release)
+  }
+
+  private func presentUpdateNotice(_ release: AppUpdater.Release) {
+    updateRemindTask?.cancel()
+    updateRemindTask = nil
     updateWindow?.close()
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 230),
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 340),
       styleMask: [.titled, .closable, .miniaturizable], backing: .buffered,
       defer: false)
     window.title = T("IsLandToken 更新")
     window.isReleasedWhenClosed = false
     window.level = .normal
     window.contentView = NSHostingView(
-      rootView: UpdateNoticeView(release: release) { [weak window] in
+      rootView: UpdateNoticeView(release: release) { [weak self, weak window] in
         window?.close()
+        self?.scheduleUpdateReminder(for: release)
       })
     window.center()
     updateWindow = window
-    window.orderFront(nil)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  private func scheduleUpdateReminder(for release: AppUpdater.Release) {
+    updateRemindTask?.cancel()
+    updateRemindTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(3600))
+      guard !Task.isCancelled, let self, !AppUpdater.shared.installing else { return }
+      let target = AppUpdater.shared.available ?? release
+      self.presentUpdateNotice(target)
+    }
   }
   private func notifyUpdateCompleted(version: String) {
     let center = UNUserNotificationCenter.current()
@@ -487,12 +535,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
   /// Brings an already-open settings window forward without collapsing the
   /// Island detail popup that initiated the request.
+  private func applyAppearance(_ appearance: AppAppearance) {
+    guard appliedAppearance != appearance else { return }
+    appliedAppearance = appearance
+    switch appearance {
+    case .system:
+      NSApp.appearance = nil
+    case .light:
+      NSApp.appearance = NSAppearance(named: .aqua)
+    case .dark:
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+    }
+  }
+
   func focusDashboard() {
     guard let dashboard, dashboard.isVisible else { return }
     requestDashboardPresentation(dashboard)
   }
 
-  func showDashboard() {
+  func showDashboard(selecting page: SettingsPage? = nil) {
     guard let island else { return }
     island.prepareForDashboardPresentation()
     if dashboard == nil {
@@ -521,7 +582,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
       // view's toolbar items with the NSWindow. The root DashboardView paints
       // the adaptive system material itself.
       let host = DashboardHostingView(
-        rootView: DashboardView(store: .shared, islandState: island.state))
+        rootView: DashboardView(
+          store: .shared,
+          islandState: island.state,
+          initialSelection: page.map(SidebarSelection.page) ?? .page(.general)))
       window.contentView = host
       window.initialFirstResponder = host
       window.setFrameAutosaveName("IsLandToken.dashboard")
@@ -529,6 +593,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
       dashboard = window
     }
     AppStore.shared.dashboardOpen = true
+    if let page {
+      NotificationCenter.default.post(name: .selectSettingsPage, object: page)
+    }
     if let dashboard { requestDashboardPresentation(dashboard) }
   }
   func applicationDidBecomeActive(_ notification: Notification) {

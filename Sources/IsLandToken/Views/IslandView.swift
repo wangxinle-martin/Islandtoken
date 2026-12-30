@@ -85,6 +85,7 @@ struct IslandView: View {
           }
           .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: showsMusicAnimation)
         }
+        .preferredColorScheme(.dark)
         // Keep the complete detail body mounted at its final layout size.
         // Only the viewport height changes, so the visible edge travels from
         // the header downward instead of scaling the cards and text.
@@ -114,12 +115,21 @@ struct IslandView: View {
         IslandLowerEdge(
           expansionProgress: shellLayout.expansion,
           notchAttachment: notchAttachment)
-          .stroke(Color.white.opacity(0.24), lineWidth: 1)
+          .stroke(
+            LinearGradient(
+              colors: [
+                Color.white.opacity(0.55),
+                Color.white.opacity(0.18),
+                Color.white.opacity(0.32),
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing),
+            lineWidth: 1)
           .opacity(state.popupRevealed ? 1 : 0)
           .animation(popupRevealMotion, value: state.popupRevealed)
           .allowsHitTesting(false)
         if store.refreshAnimationActive {
-          if [.radar, .pixels, .waves, .rain, .bloom].contains(
+          if [.radar, .pixels, .waves, .rain, .bloom, .snow].contains(
             store.effectiveRefreshAnimation)
           {
             IslandRefreshEffects(style: store.effectiveRefreshAnimation)
@@ -136,11 +146,38 @@ struct IslandView: View {
           }
         }
       }
+      .overlay(alignment: .top) {
+        let failed = store.displayedFailures
+        if !failed.isEmpty {
+          let screen = state.screenMetrics
+          let edge = IslandNetworkEdge(
+            width: shellLayout.width,
+            centerX: screen.size.width / 2 + shellLayout.offsetX - state.panelCenterOffsetX,
+            notch: store.preferences.verticalOffset < screen.notchHeight
+              ? screen.notchLeft...screen.notchRight : nil)
+          HStack(spacing: 0) {
+            LinearGradient(colors: [.red.opacity(0), .red], startPoint: .leading, endPoint: .trailing)
+              .frame(width: edge.left)
+              .opacity(failed.contains(.baidu) ? 1 : 0)
+            Spacer(minLength: 0)
+            LinearGradient(colors: [.red, .red.opacity(0)], startPoint: .leading, endPoint: .trailing)
+              .frame(width: edge.right)
+              .opacity(failed.contains(.google) ? 1 : 0)
+          }
+            .frame(height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
       .overlay(alignment: .bottom) {
         if showsMusicAnimation && placesMusicBelowIsland {
+          let reflectedColors = store.demoTint.map { [$0] }
+            ?? store.preferences.visibleIslandSides.map {
+              store.preferences.providerColor($0.provider)
+            }
           GeometryReader { shell in
             let edge = islandShape.edgeInsets(for: shell.size.height)
-            IslandAudioWaveBackground(style: musicStyle) {
+            IslandAudioWaveBackground(style: musicStyle, reflectedColors: reflectedColors) {
               musicStyle == .reflectedBars ? state.musicMeter.levels : state.musicMeter.smoothedLevels
             }
               .frame(height: state.headlineHeight)
@@ -158,7 +195,6 @@ struct IslandView: View {
     }
     .offset(x: shellLayout.offsetX)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    .preferredColorScheme(.dark)
     // The shell owns only horizontal size and placement. The popup below has
     // its own height-only animation, preventing a root layout transaction
     // from making the detail content look as though it is being scaled.
@@ -283,11 +319,26 @@ private struct NativeQuotaLoading: View {
       let phase = time.truncatingRemainder(dividingBy: 0.9) / 0.9
       switch style {
       case .ring:
-        Circle().inset(by: 1.5).trim(from: 0, to: 0.32)
-          .stroke(AngularGradient(colors: [tint, highlight, highlight], center: .center,
-                                  startAngle: .zero, endAngle: .degrees(116)),
-                  style: StrokeStyle(lineWidth: 3, lineCap: .round))
-          .rotationEffect(.degrees(360 * phase))
+        let spinPhase = time.truncatingRemainder(dividingBy: 1.5) / 1.5
+        let cycle = time.truncatingRemainder(dividingBy: 0.75) / 0.75
+        let maxArc = 0.75
+        let halfProgress = cycle < 0.5 ? cycle * 2 : (cycle - 0.5) * 2
+        let ease = halfProgress * halfProgress * (3 - 2 * halfProgress)
+        let trimStart = cycle < 0.5 ? 0.0 : maxArc * ease
+        let trimEnd = cycle < 0.5 ? maxArc * ease : maxArc
+        let arcLength = trimEnd - trimStart
+        let darkTone = Color.black.opacity(0.78)
+        if arcLength > 0.005 {
+          Circle().inset(by: 1.5).trim(from: CGFloat(trimStart), to: CGFloat(trimEnd))
+            .stroke(
+              AngularGradient(
+                colors: [tint.opacity(0.35), darkTone, darkTone],
+                center: .center,
+                startAngle: .degrees(360 * trimStart),
+                endAngle: .degrees(max(360 * trimStart + 1, 360 * trimEnd))),
+              style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .rotationEffect(.degrees(360 * spinPhase))
+        }
       case .segments:
         HStack(spacing: 2) {
           ForEach(0..<10) { index in

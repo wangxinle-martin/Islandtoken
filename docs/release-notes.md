@@ -1,3 +1,23 @@
+## IsLandToken 0.6.6(1)
+
+### 中文
+
+- 新增日间、夜间与跟随系统外观皮肤，基于 macOS 26 SDK 呈现原生 Liquid Glass 窗口、悬浮胶囊工具栏与重新设计的「用量」等高玻璃卡片页面，灵动岛始终保持纯黑。
+- 新增「下雪」随机飘落刷新动画，优化「数据雨」随机掉落与原生环形刷新动画节奏；倒映条形与倒映短线改为平滑过渡的提供商主题配色。
+- 菜单栏图标升级为 macOS 单色模板矢量样式，精简重复设置入口并新增「关于」；弹窗「刷新」栏显示当前刷新方式，点击「关于」直达设置关于页。
+- 更新提示窗口支持直接查看新版本更新内容与「稍候提醒（1 小时后再次提醒）」；新增百度/Google 网络连通性检测、供应商默认配色恢复及通用设置「恢复默认配置」。
+
+> 支持 Apple Silicon 和 macOS 14+。此版本采用临时签名，未进行 Apple 公证。
+
+### English
+
+- Add Light, Dark, and System appearance modes with native macOS 26 Liquid Glass windows, capsule toolbar, and a redesigned equal-height Usage overview while keeping the Island pure black.
+- Add a randomized Snow refresh animation, randomize Data Rain drops, refine the native ring refresh motion, and blend reflected audio bars/lines smoothly across Island provider colors.
+- Switch the menu bar icon to a monochrome macOS template silhouette, remove the duplicate Settings menu item, add About, show the active refresh mode in the popup, and route popup About to Settings.
+- Show release notes and a 1-hour Remind Later action in the update prompt; add Baidu/Google connectivity indicators, provider default color reset, and Restore Default Configuration in General settings.
+
+> Supports Apple Silicon and macOS 14+. This build is ad hoc signed and has not been notarized by Apple.
+
 ## IsLandToken 0.6.5(1)
 
 ### 中文
